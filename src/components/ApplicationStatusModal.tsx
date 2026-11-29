@@ -55,7 +55,8 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
 
   if (!isOpen || !application) return null;
 
-  const isDateRequiredStatus = currentStatus === 'Online Review Completed' || currentStatus === 'Pending Collection';
+  const isDateRequiredStatus = currentStatus === 'Pending Collection';
+  const isOnlineReviewCompleted = currentStatus === 'Online Review Completed';
   const isPrepOrReviewStatus =
     currentStatus === 'Need to Prepare' ||
     currentStatus === 'Prepared' ||
@@ -83,7 +84,7 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
     try {
       const effectiveDeliveryDate = isPrepOrReviewStatus
         ? null
-        : currentStatus === 'Upcoming' || isDateRequiredStatus || currentStatus === 'Rejected'
+        : currentStatus === 'Upcoming' || isDateRequiredStatus || isOnlineReviewCompleted || currentStatus === 'Rejected'
         ? deliveryDate || null
         : deliveryDate || null;
 
@@ -181,7 +182,7 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
               <div className="flex items-center justify-between">
                 <label className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
                   <Calendar className="w-4 h-4 text-emerald-700" />
-                  {currentStatus === 'Pending Collection' ? 'Collection Date / Scheduled Delivery' : 'Scheduled Delivery Date'} <span className="text-red-500">*</span>
+                  <span>Collection Date / Scheduled Delivery</span> <span className="text-red-500">*</span>
                 </label>
                 <span className="text-[10px] bg-emerald-200 text-emerald-900 font-semibold px-2 py-0.5 rounded-full flex items-center gap-1">
                   <Sparkles className="w-2.5 h-2.5" /> Auto-creates Task
@@ -190,7 +191,7 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
               <p className="text-[11px] text-emerald-800">
                 Status is <strong className="font-bold">{currentStatus}</strong>. Saving a date will automatically create/update task:{' '}
                 <strong className="font-semibold">
-                  {currentStatus === 'Pending Collection' ? 'Pending Collection' : 'Delivery'} - {application.client_name || 'Client'}
+                  Pending Collection - {application.client_name || 'Client'}
                 </strong>{' '}
                 in the Calendar.
               </p>
@@ -200,6 +201,90 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
                 value={deliveryDate}
                 onChange={(e) => setDeliveryDate(e.target.value)}
                 className="w-full px-3 py-2 bg-white border border-emerald-400 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+          ) : isOnlineReviewCompleted ? (
+            <div
+              className={`p-4 border rounded-xl space-y-2 animate-in fade-in duration-150 ${
+                deliveryDate
+                  ? 'bg-emerald-50 border-emerald-300'
+                  : 'bg-amber-50 border-amber-300'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  className={`text-xs font-bold flex items-center gap-1.5 ${
+                    deliveryDate ? 'text-emerald-950' : 'text-amber-950'
+                  }`}
+                >
+                  {deliveryDate ? (
+                    <Calendar className="w-4 h-4 text-emerald-700" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 text-amber-600 animate-pulse" />
+                  )}
+                  <span>Scheduled Delivery Date</span>
+                  <span
+                    className={`text-[11px] font-medium ${
+                      deliveryDate ? 'text-emerald-700' : 'text-amber-700'
+                    }`}
+                  >
+                    (Optional — Recommended)
+                  </span>
+                </label>
+                <div className="flex items-center gap-2">
+                  {deliveryDate && (
+                    <button
+                      type="button"
+                      onClick={() => setDeliveryDate('')}
+                      className="text-[11px] text-emerald-700 hover:text-emerald-900 underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                  <span
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1 ${
+                      deliveryDate
+                        ? 'bg-emerald-200 text-emerald-900'
+                        : 'bg-amber-200 text-amber-900'
+                    }`}
+                  >
+                    {deliveryDate ? (
+                      <>
+                        <Sparkles className="w-2.5 h-2.5" /> Auto-creates Task
+                      </>
+                    ) : (
+                      <>
+                        <AlertTriangle className="w-2.5 h-2.5" /> Reminder Active if Blank
+                      </>
+                    )}
+                  </span>
+                </div>
+              </div>
+              {deliveryDate ? (
+                <p className="text-[11px] text-emerald-800">
+                  Saving this date will automatically create/update task:{' '}
+                  <strong className="font-semibold">
+                    Delivery - {application.client_name || 'Client'}
+                  </strong>{' '}
+                  in the Calendar.
+                </p>
+              ) : (
+                <div className="flex items-start gap-2 text-[11px] text-amber-900 bg-amber-100/70 border border-amber-300/80 rounded-lg p-2.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>No Delivery Date Set:</strong> You can save now without a date, and the system will display a <strong>Warning Sign &amp; Persistent Reminder</strong> until you schedule the delivery date.
+                  </span>
+                </div>
+              )}
+              <input
+                type="date"
+                value={deliveryDate}
+                onChange={(e) => setDeliveryDate(e.target.value)}
+                className={`w-full px-3 py-2 bg-white rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 ${
+                  deliveryDate
+                    ? 'border border-emerald-400 focus:ring-emerald-500'
+                    : 'border border-amber-400 focus:ring-amber-500'
+                }`}
               />
             </div>
           ) : currentStatus === 'Upcoming' ? (

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Calendar, FileCheck, Loader2, AlertCircle } from 'lucide-react';
+import { X, Calendar, FileCheck, Loader2, AlertCircle, AlertTriangle } from 'lucide-react';
 import { api } from '../services/api';
 import { VisaType, Client, ApplicationStatus, ALL_APPLICATION_STATUSES } from '../types';
 import { ClientSelectSearch } from './ClientSelectSearch';
@@ -69,7 +69,7 @@ export const NewApplicationModal: React.FC<NewApplicationModalProps> = ({
       setError('Please select a visa type');
       return;
     }
-    const requiresDeliveryDate = status === 'Online Review Completed' || status === 'Pending Collection';
+    const requiresDeliveryDate = status === 'Pending Collection';
     if (requiresDeliveryDate && !deliveryDate) {
       setError(`Please specify a collection / delivery date for ${status} status`);
       return;
@@ -216,14 +216,14 @@ export const NewApplicationModal: React.FC<NewApplicationModalProps> = ({
           )}
 
           {/* Conditional Delivery / Collection Date */}
-          {(status === 'Online Review Completed' || status === 'Pending Collection') && (
+          {status === 'Pending Collection' && (
             <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl space-y-2 animate-in fade-in">
               <label className="block text-xs font-bold text-emerald-900 flex items-center gap-1.5">
                 <Calendar className="w-4 h-4 text-emerald-600" />
-                {status === 'Pending Collection' ? 'Collection Date / Scheduled Delivery' : 'Scheduled Delivery Date'}
+                <span>Collection Date / Scheduled Delivery</span> <span className="text-red-500">*</span>
               </label>
               <p className="text-[11px] text-emerald-800">
-                Saving this date will automatically create a linked delivery task in the internal calendar!
+                Saving this date will automatically create a linked collection task in the internal calendar!
               </p>
               <input
                 type="date"
@@ -231,6 +231,58 @@ export const NewApplicationModal: React.FC<NewApplicationModalProps> = ({
                 value={deliveryDate}
                 onChange={(e) => setDeliveryDate(e.target.value)}
                 className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-lg text-sm text-slate-900"
+              />
+            </div>
+          )}
+
+          {status === 'Online Review Completed' && (
+            <div
+              className={`p-3.5 border rounded-xl space-y-2 animate-in fade-in ${
+                deliveryDate
+                  ? 'bg-emerald-50 border-emerald-200'
+                  : 'bg-amber-50 border-amber-300'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <label
+                  className={`block text-xs font-bold flex items-center gap-1.5 ${
+                    deliveryDate ? 'text-emerald-900' : 'text-amber-950'
+                  }`}
+                >
+                  {deliveryDate ? (
+                    <Calendar className="w-4 h-4 text-emerald-600" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 text-amber-600 animate-pulse" />
+                  )}
+                  <span>Scheduled Delivery Date</span>
+                  <span className="text-[11px] font-normal text-amber-800">(Optional)</span>
+                </label>
+                {deliveryDate && (
+                  <button
+                    type="button"
+                    onClick={() => setDeliveryDate('')}
+                    className="text-[11px] text-emerald-700 hover:text-emerald-900 underline cursor-pointer"
+                  >
+                    Clear date
+                  </button>
+                )}
+              </div>
+              {deliveryDate ? (
+                <p className="text-[11px] text-emerald-800">
+                  Saving this date will automatically create a linked delivery task in the internal calendar!
+                </p>
+              ) : (
+                <p className="text-[11px] text-amber-900">
+                  Optional: If left blank, a <strong>Warning Sign &amp; Reminder</strong> will be shown on this application until you set the delivery date.
+                </p>
+              )}
+              <input
+                type="date"
+                value={deliveryDate}
+                onChange={(e) => setDeliveryDate(e.target.value)}
+                className={`w-full px-3 py-2 bg-white rounded-lg text-sm text-slate-900 ${
+                  deliveryDate ? 'border border-emerald-300' : 'border border-amber-300'
+                }`}
               />
             </div>
           )}

@@ -173,12 +173,29 @@ export const BatchApplicationStatusModal: React.FC<BatchApplicationStatusModalPr
           {/* Optional Collection/Delivery Date */}
           {requiresDate && (
             <div className="p-3.5 bg-amber-50/60 border border-amber-200/80 rounded-xl space-y-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-amber-900">
-                <Calendar className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>Schedule Collection / Delivery Date</span>
+              <div className="flex items-center justify-between gap-2 text-xs font-bold text-amber-900">
+                <div className="flex items-center gap-2">
+                  {targetStatus === 'Online Review Completed' && !deliveryDate ? (
+                    <AlertTriangle className="w-4 h-4 text-amber-600 animate-pulse shrink-0" />
+                  ) : (
+                    <Calendar className="w-4 h-4 text-amber-600 shrink-0" />
+                  )}
+                  <span>Schedule Collection / Delivery Date (Optional)</span>
+                </div>
+                {deliveryDate && (
+                  <button
+                    type="button"
+                    onClick={() => setDeliveryDate('')}
+                    className="text-[11px] text-amber-800 hover:text-amber-950 underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
               </div>
               <p className="text-[11px] text-amber-800">
-                Set an optional target collection or passports delivery date for these applications.
+                {targetStatus === 'Online Review Completed' && !deliveryDate
+                  ? 'If left blank, applications without an existing delivery date will show a Warning Sign & Reminder until a delivery date is set.'
+                  : 'Set an optional target collection or passport delivery date for these applications.'}
               </p>
               <input
                 type="date"

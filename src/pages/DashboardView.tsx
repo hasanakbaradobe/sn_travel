@@ -234,7 +234,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <h2 className="font-bold text-sm text-slate-900">
                     Applications Requiring Attention ({metrics.apps_requiring_attention.length})
                   </h2>
-                  <p className="text-[11px] text-slate-500">File Missing / Need to Prepare / Modify</p>
+                  <p className="text-[11px] text-slate-500">
+                    Missing Delivery Date / File Missing / Need to Prepare / Modify
+                  </p>
                 </div>
               </div>
               <button
@@ -255,13 +257,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               ) : (
                 metrics.apps_requiring_attention.map((app) => {
                   const statusConf = STATUS_CONFIG[app.status];
+                  const isMissingDeliveryDate =
+                    app.status === 'Online Review Completed' &&
+                    (!app.delivery_date || !String(app.delivery_date).trim());
+
                   return (
                     <div
                       key={app.id}
-                      className="p-4 hover:bg-slate-50/80 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className={`p-4 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        isMissingDeliveryDate
+                          ? 'bg-amber-50/40 hover:bg-amber-50/80'
+                          : 'hover:bg-slate-50/80'
+                      }`}
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-mono text-xs font-bold text-sky-800 bg-sky-50 px-2 py-0.5 rounded border border-sky-200/80">
                             {app.application_id}
                           </span>
@@ -272,8 +282,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           >
                             {app.client_name}
                           </span>
+                          {isMissingDeliveryDate && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-bold">
+                              <AlertTriangle className="w-3 h-3 text-amber-600 animate-pulse shrink-0" />
+                              <span>Delivery Date Missing</span>
+                            </span>
+                          )}
                         </div>
-                        <div className="text-xs text-slate-500 flex items-center gap-2 mt-1">
+                        <div className="text-xs text-slate-500 flex items-center gap-2 mt-1 flex-wrap">
                           <span>Passport: <strong className="font-mono text-slate-700">{app.passport_number}</strong></span>
                           <span>•</span>
                           <span className="text-slate-600 font-medium">{app.visa_type_name}</span>
@@ -290,9 +306,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                         <button
                           onClick={() => onOpenStatusModal(app.id)}
-                          className="px-3 py-1.5 text-xs font-bold bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 hover:text-slate-900 rounded-xl transition-all shadow-2xs cursor-pointer active:scale-95"
+                          className={`px-3 py-1.5 text-xs font-bold rounded-xl transition-all shadow-2xs cursor-pointer active:scale-95 flex items-center gap-1.5 ${
+                            isMissingDeliveryDate
+                              ? 'bg-amber-600 hover:bg-amber-700 text-white border border-amber-700'
+                              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                          }`}
                         >
-                          Update Status
+                          {isMissingDeliveryDate && <Calendar className="w-3.5 h-3.5" />}
+                          <span>{isMissingDeliveryDate ? 'Set Delivery Date' : 'Update Status'}</span>
                         </button>
                       </div>
                     </div>

@@ -18,6 +18,7 @@ import {
   Phone,
   Mail,
   AlertCircle,
+  AlertTriangle,
   Sparkles,
   Image as ImageIcon,
   CheckCircle2,
@@ -1401,8 +1402,8 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Delivery / Upcoming Date Notification Banner */}
-                    {app.delivery_date && (
+                    {/* Delivery / Upcoming Date Notification Banner or Missing Delivery Date Warning */}
+                    {app.delivery_date ? (
                       <div className={`p-3 border rounded-lg text-xs flex items-center justify-between ${
                         app.status === 'Upcoming'
                           ? 'bg-sky-50 border-sky-200 text-sky-950'
@@ -1419,7 +1420,24 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
                           Auto-linked to Calendar Task
                         </span>
                       </div>
-                    )}
+                    ) : app.status === 'Online Review Completed' ? (
+                      <div className="p-3 bg-amber-50 border border-amber-300 rounded-lg text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-amber-950">
+                          <AlertTriangle className="w-4 h-4 text-amber-600 animate-pulse shrink-0" />
+                          <span>
+                            <strong className="font-bold">Delivery Date Not Set:</strong> Application is marked{' '}
+                            <strong>Online Review Completed</strong>, but no delivery date has been scheduled yet.
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onOpenStatusModal(app.id)}
+                          className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold shadow-2xs transition cursor-pointer shrink-0 self-start sm:self-auto"
+                        >
+                          Set Delivery Date
+                        </button>
+                      </div>
+                    ) : null}
 
                     {app.notes && (
                       <p className="text-xs text-slate-600 bg-slate-50 p-3 rounded-lg border border-slate-100">

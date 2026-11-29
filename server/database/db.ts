@@ -2889,11 +2889,11 @@ export const dbService = {
       newStatus === 'Modify';
 
     // Delivery / Upcoming date business logic
-    if (newStatus === 'Online Review Completed' || newStatus === 'Pending Collection' || newStatus === 'Rejected') {
+    if (newStatus === 'Pending Collection' || newStatus === 'Rejected') {
       if (deliveryDate) {
         app.delivery_date = deliveryDate;
       }
-    } else if (newStatus === 'Upcoming') {
+    } else if (newStatus === 'Online Review Completed' || newStatus === 'Upcoming') {
       if (deliveryDate !== undefined) {
         app.delivery_date = deliveryDate || null;
       }
@@ -2903,6 +2903,7 @@ export const dbService = {
 
     // Remove any "Upcoming Client - ..." task if status is no longer Upcoming or if Upcoming date was cleared,
     // and remove any auto-scheduled delivery/upcoming tasks when moving to Need to Prepare / Prepared / Under Review / File Missing / Modify
+    // or when Online Review Completed has its delivery_date cleared
     if (newStatus !== 'Upcoming' || !app.delivery_date) {
       const removedTaskIds: number[] = [];
       store.tasks = store.tasks.filter(t => {
@@ -2914,7 +2915,7 @@ export const dbService = {
           removedTaskIds.push(t.id);
           return false;
         }
-        if (isPreparationOrReviewStatus && t.is_delivery_task === 1 && isLinkedAppOrClient) {
+        if ((isPreparationOrReviewStatus || (newStatus === 'Online Review Completed' && !app.delivery_date)) && t.is_delivery_task === 1 && isLinkedAppOrClient) {
           removedTaskIds.push(t.id);
           return false;
         }
@@ -2926,7 +2927,7 @@ export const dbService = {
           `DELETE FROM tasks WHERE (application_id = ? OR client_id = ?) AND title LIKE 'Upcoming Client%'`,
           [id, app.client_id]
         ).catch(() => {});
-        if (isPreparationOrReviewStatus) {
+        if (isPreparationOrReviewStatus || (newStatus === 'Online Review Completed' && !app.delivery_date)) {
           await activePool.query(
             `DELETE FROM tasks WHERE application_id = ? AND is_delivery_task = 1`,
             [id]
@@ -5301,7 +5302,9 @@ export const dbService = {
       if (!prevApp || Number(a.id) >= Number(prevApp.id)) {
         latestAppByClient.set(a.client_id, a);
       }
-      if (attentionSet.has(a.status)) {
+      const isMissingDeliveryDate =
+        a.status === 'Online Review Completed' && (!a.delivery_date || !String(a.delivery_date).trim());
+      if (attentionSet.has(a.status) || isMissingDeliveryDate) {
         const client = clientById.get(a.client_id);
         const vt = vtById.get(a.visa_type_id);
         appsRequiringAttention.push({

@@ -16,6 +16,7 @@ import {
   Loader2,
   Copy,
   Check,
+  AlertTriangle,
 } from 'lucide-react';
 import { Client } from '../types';
 import { STATUS_CONFIG } from '../utils/status';
@@ -385,8 +386,18 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Next Action / Task if present */}
-                  {nextTask && (
+                  {/* Next Action / Task or Missing Delivery Date Warning if present */}
+                  {activeApp?.status === 'Online Review Completed' && !activeApp.delivery_date ? (
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-300 text-[11px]">
+                      <span className="font-bold text-amber-900 flex items-center gap-1.5 truncate">
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 animate-pulse shrink-0" />
+                        <span>Delivery Date Not Set</span>
+                      </span>
+                      <span className="text-amber-800 font-semibold shrink-0 underline">
+                        Set Date →
+                      </span>
+                    </div>
+                  ) : nextTask ? (
                     <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50/70 border border-amber-200/70 text-[11px]">
                       <span className="font-medium text-amber-900 truncate">{nextTask.title}</span>
                       <span className="flex items-center gap-1 text-amber-700 font-mono shrink-0">
@@ -394,7 +405,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                         {nextTask.due_date}
                       </span>
                     </div>
-                  )}
+                  ) : null}
 
                   {/* Bottom Thumb-Friendly Action Row */}
                   <div
@@ -612,7 +623,15 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
 
                       {/* Next Task */}
                       <td className="py-3 px-4">
-                        {nextTask ? (
+                        {activeApp?.status === 'Online Review Completed' && !activeApp.delivery_date ? (
+                          <div
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 font-bold text-[11px]"
+                            title="Online Review Completed without a scheduled Delivery Date"
+                          >
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 animate-pulse shrink-0" />
+                            <span>Delivery Date Not Set</span>
+                          </div>
+                        ) : nextTask ? (
                           <div className="max-w-[200px]">
                             <span className="font-medium text-slate-800 truncate block">
                               {nextTask.title}

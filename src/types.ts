@@ -215,6 +215,7 @@ export interface DashboardMetrics {
     id: number;
     application_id: string;
     status: ApplicationStatus;
+    delivery_date?: string | null;
     client_name: string;
     passport_number: string;
     visa_type_name: string;

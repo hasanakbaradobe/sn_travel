@@ -959,7 +959,18 @@ export default function App() {
           onCloseMobile={() => setMobileSidebarOpen(false)}
           onOpenMobile={() => setMobileSidebarOpen(true)}
           todayTasksCount={metrics?.today_tasks || 0}
-          attentionAppsCount={metrics?.apps_requiring_attention?.length || 0}
+          attentionAppsCount={
+            applications.filter(
+              (a) =>
+                a.status === 'File Missing' ||
+                a.status === 'Need to Prepare' ||
+                a.status === 'Modify' ||
+                a.status === 'Rejected' ||
+                (a.status === 'Online Review Completed' && (!a.delivery_date || !String(a.delivery_date).trim()))
+            ).length ||
+            metrics?.apps_requiring_attention?.length ||
+            0
+          }
           activeHotelsCount={hotelBookings.filter(b => b.status === 'Confirmed' || b.status === 'Checked In').length}
           dueFollowUpsCount={followUps.filter(f => f.status === 'Pending' && (f.due_date <= getLocalDateString())).length}
         />
@@ -984,6 +995,11 @@ export default function App() {
             }}
             onToggleMobileSidebar={() => setMobileSidebarOpen(!mobileSidebarOpen)}
             onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+            missingDeliveryApps={applications.filter(
+              (a) => a.status === 'Online Review Completed' && (!a.delivery_date || !String(a.delivery_date).trim())
+            )}
+            onOpenStatusModal={handleOpenStatusModal}
+            onNavigateApplications={() => navigateTo('applications')}
           />
 
           <main className="flex-1 pb-24 lg:pb-16">

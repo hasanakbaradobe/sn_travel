@@ -127,6 +127,13 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
 
   const activeCount = useMemo(() => applications.filter((a) => a.status !== 'Returned').length, [applications]);
   const returnedCount = useMemo(() => applications.filter((a) => a.status === 'Returned').length, [applications]);
+  const missingDeliveryDateApps = useMemo(
+    () =>
+      applications.filter(
+        (a) => a.status === 'Online Review Completed' && (!a.delivery_date || !String(a.delivery_date).trim())
+      ),
+    [applications]
+  );
 
   const filteredApps = useMemo(() => {
     let list = [...applications];
@@ -144,6 +151,10 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
 
     if (selectedStatus === 'ACTIVE') {
       list = list.filter((a) => a.status !== 'Returned');
+    } else if (selectedStatus === 'MISSING_DELIVERY_DATE') {
+      list = list.filter(
+        (a) => a.status === 'Online Review Completed' && (!a.delivery_date || !String(a.delivery_date).trim())
+      );
     } else if (selectedStatus !== 'ALL') {
       list = list.filter((a) => a.status === selectedStatus);
     }
@@ -219,6 +230,61 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
         </div>
       )}
 
+      {/* Persistent Reminder Banner for Online Review Completed Missing Delivery Date */}
+      {missingDeliveryDateApps.length > 0 && (
+        <div className="p-4 bg-amber-50 border border-amber-300 rounded-xl shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-amber-100 border border-amber-300 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
+              <AlertTriangle className="w-5 h-5 animate-pulse" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-xs sm:text-sm text-amber-950">
+                  Delivery Date Reminder ({missingDeliveryDateApps.length} {missingDeliveryDateApps.length === 1 ? 'Application' : 'Applications'})
+                </span>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-200/80 text-amber-900 border border-amber-300">
+                  Action Needed
+                </span>
+              </div>
+              <p className="text-xs text-amber-800 mt-0.5">
+                {missingDeliveryDateApps.length === 1
+                  ? `${missingDeliveryDateApps[0].client_name || '1 application'} (${missingDeliveryDateApps[0].application_id}) is marked "Online Review Completed" without a scheduled delivery date.`
+                  : `${missingDeliveryDateApps.length} applications in "Online Review Completed" status still need a delivery date assigned.`}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+            {missingDeliveryDateApps.length === 1 ? (
+              <button
+                type="button"
+                onClick={() => onOpenStatusModal(missingDeliveryDateApps[0].id)}
+                className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold shadow-xs flex items-center gap-1.5 transition cursor-pointer active:scale-95"
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                <span>Set Delivery Date Now</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedStatus(
+                  selectedStatus === 'MISSING_DELIVERY_DATE' ? 'ACTIVE' : 'MISSING_DELIVERY_DATE'
+                )
+              }
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                selectedStatus === 'MISSING_DELIVERY_DATE'
+                  ? 'bg-amber-900 text-white border-amber-900'
+                  : 'bg-white hover:bg-amber-100 text-amber-900 border-amber-300'
+              }`}
+            >
+              {selectedStatus === 'MISSING_DELIVERY_DATE'
+                ? 'Show All Active'
+                : `Filter Missing Dates (${missingDeliveryDateApps.length})`}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Filter / Search Bar */}
       <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
         <div className="relative w-full md:max-w-md">
@@ -283,6 +349,11 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
             className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none"
           >
             <option value="ACTIVE">Active (Excluding Returned)</option>
+            {missingDeliveryDateApps.length > 0 && (
+              <option value="MISSING_DELIVERY_DATE">
+                ⚠ Missing Delivery Date ({missingDeliveryDateApps.length})
+              </option>
+            )}
             <option value="ALL">All Statuses ({applications.length})</option>
             {ALL_APPLICATION_STATUSES.map((st) => (
               <option key={st} value={st}>
@@ -474,6 +545,16 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                           <Calendar className="w-3 h-3 text-emerald-600" />
                           {String(app.delivery_date).slice(0, 10)}
                         </span>
+                      ) : app.status === 'Online Review Completed' ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenStatusModal(app.id)}
+                          title="Delivery date not set! Click to schedule delivery date"
+                          className="inline-flex items-center gap-1 text-amber-800 bg-amber-100 hover:bg-amber-200 border border-amber-300 px-2 py-0.5 rounded-md font-bold text-[11px] mt-0.5 transition cursor-pointer"
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 animate-pulse shrink-0" />
+                          <span>Set Delivery Date</span>
+                        </button>
                       ) : (
                         <span className="text-slate-400 block mt-0.5">—</span>
                       )}
@@ -653,10 +734,20 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                       {/* Delivery Date */}
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         {app.delivery_date ? (
-                          <div className="flex items-center gap-1.5 text-emerald-800 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                          <div className="inline-flex items-center gap-1.5 text-emerald-800 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                             <Calendar className="w-3.5 h-3.5 text-emerald-600" />
                             <span>{String(app.delivery_date).slice(0, 10)}</span>
                           </div>
+                        ) : app.status === 'Online Review Completed' ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenStatusModal(app.id)}
+                            title="Warning: Delivery date is missing for Online Review Completed. Click to set delivery date."
+                            className="inline-flex items-center gap-1.5 text-amber-900 font-bold bg-amber-50 hover:bg-amber-100 px-2.5 py-1 rounded-lg border border-amber-300 shadow-2xs transition cursor-pointer active:scale-95"
+                          >
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 animate-pulse shrink-0" />
+                            <span>Not Set • Set Date</span>
+                          </button>
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}
