@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { User, DatabaseStatus, VisaApplication } from '../types';
 import { PWAInstallButton, OfflineIndicator } from './PWAInstallButton';
+import { ClientAvatar } from './ClientAvatar';
 
 interface HeaderProps {
   currentUser: User | null;
@@ -189,20 +190,29 @@ export const Header: React.FC<HeaderProps> = ({
                   {missingDeliveryApps.map((app) => (
                     <div
                       key={app.id}
-                      className="p-3 hover:bg-amber-50/40 transition flex items-center justify-between gap-2"
+                      className="p-3 hover:bg-amber-50/40 transition flex items-center justify-between gap-2.5"
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
-                            {app.application_id}
-                          </span>
-                          <span className="font-bold text-xs text-slate-900 truncate">
-                            {app.client_name || 'Client'}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                          {app.passport_number ? `Passport: ${app.passport_number} • ` : ''}
-                          {app.visa_type_name || 'China Visa'}
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <ClientAvatar
+                          name={app.client_name || 'Client'}
+                          photoUrl={app.client_photo_url}
+                          size="sm"
+                          allowPreview={true}
+                          className="w-9 h-9 rounded-xl shadow-2xs ring-1 ring-slate-200 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0">
+                              {app.application_id}
+                            </span>
+                            <span className="font-bold text-xs text-slate-900 truncate">
+                              {app.client_name || 'Client'}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                            {app.passport_number ? `Passport: ${app.passport_number} • ` : ''}
+                            {app.visa_type_name || 'China Visa'}
+                          </div>
                         </div>
                       </div>
                       <button
