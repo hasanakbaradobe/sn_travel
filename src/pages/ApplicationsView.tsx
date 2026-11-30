@@ -16,6 +16,8 @@ import {
   Layers,
   Copy,
   Check,
+  FolderOpen,
+  Loader2,
 } from 'lucide-react';
 import { VisaApplication, ALL_APPLICATION_STATUSES, VisaType } from '../types';
 import { STATUS_CONFIG } from '../utils/status';
@@ -62,6 +64,10 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
   const [isDeleting, setIsDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [copiedPassportAppId, setCopiedPassportAppId] = useState<number | null>(null);
+  const [driveModalApp, setDriveModalApp] = useState<VisaApplication | null>(null);
+  const [driveUrlInput, setDriveUrlInput] = useState<string>('');
+  const [savingDrive, setSavingDrive] = useState<boolean>(false);
+  const [driveUrlError, setDriveUrlError] = useState<string | null>(null);
 
   const handleCopyPassport = async (e: React.MouseEvent, appId: number, passportNumber?: string) => {
     e.stopPropagation();
@@ -475,12 +481,46 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                       )}
                     </label>
 
-                    <span
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold shrink-0 ${statusConf.bgClass} ${statusConf.textClass} ${statusConf.borderClass}`}
-                    >
-                      <span className={`w-1.5 h-1.5 rounded-full ${statusConf.dotClass}`} />
-                      {app.status}
-                    </span>
+                    <div className="inline-flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold shrink-0 ${statusConf.bgClass} ${statusConf.textClass} ${statusConf.borderClass}`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${statusConf.dotClass}`} />
+                        {app.status}
+                      </span>
+
+                      {app.status === 'File Missing' && (
+                        app.google_drive_url ? (
+                          <a
+                            href={app.google_drive_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            title="Open Client Google Drive Folder"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-bold shadow-2xs transition cursor-pointer"
+                          >
+                            <FolderOpen className="w-3 h-3 text-amber-600 shrink-0" />
+                            <span>Drive</span>
+                            <ExternalLink className="w-2.5 h-2.5 text-amber-600/80 shrink-0" />
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDriveModalApp(app);
+                              setDriveUrlInput('');
+                              setDriveUrlError(null);
+                            }}
+                            title="Add Google Drive Folder Link for Missing Files"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50/80 hover:bg-amber-100 text-amber-700 border border-dashed border-amber-300 text-[11px] font-bold transition cursor-pointer"
+                          >
+                            <FolderOpen className="w-3 h-3 text-amber-600 shrink-0" />
+                            <span>+ Drive</span>
+                          </button>
+                        )
+                      )}
+                    </div>
                   </div>
 
                   {/* Row 2: Full-Width Client Identity (33:48 Avatar + Full Unobstructed Name + Passport Copy) */}
@@ -758,12 +798,46 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
 
                       {/* Status */}
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold ${statusConf.bgClass} ${statusConf.textClass} ${statusConf.borderClass}`}
-                        >
-                          <span className={`w-1.5 h-1.5 rounded-full ${statusConf.dotClass}`} />
-                          {app.status}
-                        </span>
+                        <div className="inline-flex items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold ${statusConf.bgClass} ${statusConf.textClass} ${statusConf.borderClass}`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full ${statusConf.dotClass}`} />
+                            {app.status}
+                          </span>
+
+                          {app.status === 'File Missing' && (
+                            app.google_drive_url ? (
+                              <a
+                                href={app.google_drive_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                title="Open Client Google Drive Folder"
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-bold shadow-2xs transition cursor-pointer"
+                              >
+                                <FolderOpen className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                <span>Drive</span>
+                                <ExternalLink className="w-2.5 h-2.5 text-amber-600/80 shrink-0" />
+                              </a>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDriveModalApp(app);
+                                  setDriveUrlInput('');
+                                  setDriveUrlError(null);
+                                }}
+                                title="Add Google Drive Folder Link for Missing Files"
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50/80 hover:bg-amber-100 text-amber-700 border border-dashed border-amber-300 text-[11px] font-bold transition cursor-pointer"
+                              >
+                                <FolderOpen className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                <span>+ Drive</span>
+                              </button>
+                            )
+                          )}
+                        </div>
                       </td>
 
                       {/* Delivery Date */}
@@ -935,6 +1009,88 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
           if (onRefreshData) onRefreshData();
         }}
       />
+
+      {/* Quick Google Drive Link Modal for File Missing Status */}
+      {driveModalApp && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-100 space-y-4">
+            <div className="flex items-start gap-3.5">
+              <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                <FolderOpen className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-bold text-slate-900 text-base">Client Google Drive Folder</h3>
+                <p className="text-xs text-slate-500">
+                  Link the shared Google Drive folder for{' '}
+                  <strong className="text-slate-800">{driveModalApp.client_name || 'Client'}</strong> to check or upload missing files.
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                Google Drive Folder URL
+              </label>
+              <input
+                type="url"
+                value={driveUrlInput}
+                onChange={(e) => setDriveUrlInput(e.target.value)}
+                placeholder="https://drive.google.com/drive/folders/..."
+                autoFocus
+                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600 outline-none"
+              />
+              {driveUrlError && (
+                <div className="mt-2 px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
+                  {driveUrlError}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={savingDrive}
+                onClick={() => {
+                  setDriveUrlError(null);
+                  setDriveModalApp(null);
+                }}
+                className="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingDrive}
+                onClick={async () => {
+                  setSavingDrive(true);
+                  setDriveUrlError(null);
+                  try {
+                    await api.updateClient(driveModalApp.client_id, {
+                      google_drive_url: driveUrlInput.trim() || undefined,
+                    });
+                    setDriveModalApp(null);
+                    if (onRefreshData) onRefreshData();
+                  } catch (err: any) {
+                    setDriveUrlError('Could not save Google Drive link: ' + (err.message || 'Unknown error'));
+                  } finally {
+                    setSavingDrive(false);
+                  }
+                }}
+                className="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs transition flex items-center gap-1.5"
+              >
+                {savingDrive ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Saving...</span>
+                  </>
+                ) : (
+                  <span>Save Drive Link</span>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
