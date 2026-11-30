@@ -1085,7 +1085,7 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
                     photoUrl={client.photo_url}
                     size="xl"
                     allowPreview={true}
-                    className="w-24 h-24 rounded-2xl shadow-md ring-4 ring-white"
+                    className="rounded-2xl shadow-md ring-4 ring-white"
                   />
                   {client.photo_url && (
                     <div className="absolute inset-0 bg-black/40 rounded-2xl opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-semibold gap-1">

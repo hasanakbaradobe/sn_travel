@@ -20,12 +20,12 @@ interface ClientAvatarProps {
 }
 
 const sizeClasses = {
-  xs: 'w-7 h-7 text-[10px] rounded-lg',
-  sm: 'w-10 h-10 text-xs rounded-xl',
-  md: 'w-12 h-12 text-sm rounded-xl',
-  table: 'w-14 h-14 sm:w-16 sm:h-16 text-base rounded-2xl shadow-xs ring-2 ring-slate-100',
-  lg: 'w-18 h-18 text-xl rounded-2xl ring-2 ring-slate-200',
-  xl: 'w-24 h-24 sm:w-28 sm:h-28 text-2xl rounded-2xl ring-4 ring-white shadow-md',
+  xs: 'w-7 h-10 aspect-[33/48] text-xs rounded-lg',
+  sm: 'w-9 h-[52px] aspect-[33/48] text-xs rounded-lg',
+  md: 'w-11 h-16 aspect-[33/48] text-sm rounded-xl',
+  table: 'w-[52px] h-[76px] sm:w-14 sm:h-20 aspect-[33/48] text-base rounded-xl shadow-xs ring-2 ring-slate-100',
+  lg: 'w-16 h-24 aspect-[33/48] text-xl rounded-xl ring-2 ring-slate-200',
+  xl: 'w-26 h-38 sm:w-30 sm:h-44 aspect-[33/48] text-2xl rounded-2xl ring-4 ring-white shadow-md',
 };
 
 export const ClientAvatar: React.FC<ClientAvatarProps> = ({

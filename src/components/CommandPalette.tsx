@@ -387,7 +387,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                         name={item.client.full_name}
                         photoUrl={item.client.photo_url}
                         size="sm"
-                        className="w-8 h-8 rounded-lg shrink-0"
+                        className="rounded-lg shrink-0"
                       />
                     ) : (
                       <div

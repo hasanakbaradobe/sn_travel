@@ -411,7 +411,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           fullName={client.full_name}
                           photoUrl={client.photo_url}
                           size="md"
-                          className="w-9 h-9 rounded-xl text-sm shrink-0"
+                          className="rounded-lg text-sm shrink-0"
                         />
                         <div className="min-w-0">
                           <div className="font-bold text-sm text-slate-900 group-hover:text-sky-700 transition-colors flex items-center gap-2 flex-wrap">

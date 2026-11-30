@@ -376,7 +376,7 @@ export const CreateFollowUpModal: React.FC<CreateFollowUpModalProps> = ({
                                 name={c.full_name}
                                 photoUrl={c.photo_url}
                                 size="xs"
-                                className="w-7 h-7 rounded-lg text-xs shrink-0"
+                                className="rounded-md text-xs shrink-0"
                               />
                               <div className="min-w-0">
                                 <div className="flex items-center gap-2">

@@ -198,7 +198,7 @@ export const Header: React.FC<HeaderProps> = ({
                           photoUrl={app.client_photo_url}
                           size="sm"
                           allowPreview={true}
-                          className="w-9 h-9 rounded-xl shadow-2xs ring-1 ring-slate-200 shrink-0"
+                          className="rounded-lg shadow-2xs ring-1 ring-slate-200 shrink-0"
                         />
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">

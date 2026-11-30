@@ -218,7 +218,7 @@ export const ClientSelectSearch: React.FC<ClientSelectSearchProps> = ({
                         name={client.full_name}
                         photoUrl={client.photo_url}
                         size="xs"
-                        className="w-7 h-7 rounded-lg text-xs"
+                        className="rounded-md text-xs"
                       />
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
