@@ -452,36 +452,41 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
               return (
                 <div
                   key={app.id}
-                  className={`p-4 space-y-3 transition ${
+                  className={`p-3.5 space-y-3 transition ${
                     isSelected ? 'bg-sky-50/60' : 'hover:bg-slate-50/70'
                   }`}
                 >
-                  {/* Top Row: Checkbox, App ID, Status Badge */}
+                  {/* Row 1: Checkbox + Client Code / Country + Status Pill (dedicated bar so status never crowds client name) */}
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
+                    <label className="flex items-center gap-2 min-w-0 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={isSelected}
                         onChange={() => handleToggleSelectRow(app.id)}
-                        className="w-4 h-4 text-sky-600 rounded border-slate-300 focus:ring-sky-500 cursor-pointer"
+                        className="w-4 h-4 text-sky-600 rounded border-slate-300 focus:ring-sky-500 cursor-pointer shrink-0"
                       />
-                      <span className="font-mono font-bold text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                        {app.application_id}
+                      <span className="font-mono font-bold text-xs px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 shrink-0">
+                        {app.client_code ? `#${app.client_code}` : app.application_id}
                       </span>
-                    </div>
+                      {app.country && (
+                        <span className="text-xs font-medium text-slate-500 truncate">
+                          {app.country}
+                        </span>
+                      )}
+                    </label>
 
                     <span
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${statusConf.bgClass} ${statusConf.textClass} ${statusConf.borderClass}`}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold shrink-0 ${statusConf.bgClass} ${statusConf.textClass} ${statusConf.borderClass}`}
                     >
                       <span className={`w-1.5 h-1.5 rounded-full ${statusConf.dotClass}`} />
                       {app.status}
                     </span>
                   </div>
 
-                  {/* Client Row */}
+                  {/* Row 2: Full-Width Client Identity (33:48 Avatar + Full Unobstructed Name + Passport Copy) */}
                   <div
                     onClick={() => onOpenClient(app.client_id)}
-                    className="flex items-center gap-3 cursor-pointer"
+                    className="flex items-center gap-3.5 cursor-pointer"
                   >
                     <ClientAvatar
                       name={app.client_name || 'Client'}
@@ -490,22 +495,45 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                       allowPreview={true}
                       className="shadow-xs ring-2 ring-slate-200/80 shrink-0"
                     />
-                    <div className="min-w-0 flex-1">
-                      <div className="font-bold text-sm text-slate-900 truncate">
-                        {app.client_name}
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div
+                        className="font-bold text-base text-slate-900 leading-snug break-words"
+                        title={app.client_name || 'Client'}
+                      >
+                        {(() => {
+                          const words = (app.client_name || 'Client').trim().split(/\s+/);
+                          if (words.length <= 2) {
+                            return <span className="block">{words.join(' ')}</span>;
+                          }
+                          const line1 = words.slice(0, 2).join(' ');
+                          const line2 =
+                            words.length > 4
+                              ? `${words.slice(2, 4).join(' ')}…`
+                              : words.slice(2, 4).join(' ');
+                          return (
+                            <>
+                              <span className="block">{line1}</span>
+                              <span className="block text-sm font-semibold text-slate-700">
+                                {line2}
+                              </span>
+                            </>
+                          );
+                        })()}
                       </div>
-                      <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5 flex-wrap">
-                        <span className="font-mono text-slate-600 font-semibold">
-                          {app.passport_number}
+
+                      <div className="flex items-center gap-1.5 text-xs text-slate-600 flex-wrap">
+                        <span className="text-[11px] text-slate-400">Passport:</span>
+                        <span className="font-mono text-slate-800 font-bold">
+                          {app.passport_number || '—'}
                         </span>
                         {app.passport_number && (
                           <button
                             type="button"
                             onClick={(e) => handleCopyPassport(e, app.id, app.passport_number)}
-                            className={`p-1 rounded transition cursor-pointer ${
+                            className={`p-1 rounded-md border transition cursor-pointer ${
                               copiedPassportAppId === app.id
-                                ? 'text-emerald-600 bg-emerald-50'
-                                : 'text-slate-400 hover:text-sky-700 hover:bg-slate-100'
+                                ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                                : 'text-slate-500 bg-white border-slate-200 hover:text-sky-700 hover:bg-slate-50'
                             }`}
                             title="Copy Passport Number"
                           >
@@ -516,17 +544,11 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                             )}
                           </button>
                         )}
-                        {app.country && (
-                          <>
-                            <span>•</span>
-                            <span>{app.country}</span>
-                          </>
-                        )}
                       </div>
                     </div>
                   </div>
 
-                  {/* Visa Type & Delivery Date */}
+                  {/* Row 3: Visa Type & Delivery Date */}
                   <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-xs">
                     <div>
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
@@ -561,8 +583,8 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Action Buttons */}
-                  <div className="flex items-center justify-between gap-2 pt-1">
+                  {/* Row 4: Action Buttons */}
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
                     <button
                       type="button"
                       onClick={() => onOpenStatusModal(app.id)}
@@ -607,26 +629,24 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                     title="Select / Deselect all on current page"
                   />
                 </th>
-                <th className="py-3 px-4 whitespace-nowrap">App ID</th>
                 <th className="py-3 px-4">Client Name</th>
                 <th className="py-3 px-4 whitespace-nowrap">Passport Number</th>
                 <th className="py-3 px-4">Visa Category</th>
                 <th className="py-3 px-4 whitespace-nowrap">Current Status</th>
                 <th className="py-3 px-4 whitespace-nowrap">Delivery Date</th>
-                <th className="py-3 px-4 whitespace-nowrap">Assigned Officer</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {loading && applications.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-slate-400">
+                  <td colSpan={7} className="py-12 text-center text-slate-400">
                     Loading applications...
                   </td>
                 </tr>
               ) : filteredApps.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-slate-400">
+                  <td colSpan={7} className="py-12 text-center text-slate-400">
                     {selectedStatus === 'ACTIVE'
                       ? 'No active visa applications in progress.'
                       : selectedStatus === 'Returned'
@@ -655,10 +675,6 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                           className="w-4 h-4 text-sky-600 rounded border-slate-300 focus:ring-sky-500 cursor-pointer"
                         />
                       </td>
-                      {/* App ID */}
-                      <td className="py-3.5 px-4 font-mono font-bold text-slate-600 whitespace-nowrap">
-                        {app.application_id}
-                      </td>
 
                       {/* Client Photo, Name & Passport */}
                       <td className="py-3.5 px-4 font-semibold text-slate-900">
@@ -674,9 +690,28 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                             <button
                               type="button"
                               onClick={() => onOpenClient(app.client_id)}
-                              className="font-bold text-sm text-slate-900 group-hover:text-sky-800 hover:underline transition truncate block text-left"
+                              title={app.client_name || 'Client'}
+                              className="font-bold text-sm text-slate-900 group-hover:text-sky-800 hover:underline transition block text-left leading-snug cursor-pointer"
                             >
-                              {app.client_name}
+                              {(() => {
+                                const words = (app.client_name || 'Client').trim().split(/\s+/);
+                                if (words.length <= 2) {
+                                  return <span className="block truncate max-w-[180px]">{words.join(' ')}</span>;
+                                }
+                                const line1 = words.slice(0, 2).join(' ');
+                                const line2 =
+                                  words.length > 4
+                                    ? `${words.slice(2, 4).join(' ')}…`
+                                    : words.slice(2, 4).join(' ');
+                                return (
+                                  <>
+                                    <span className="block truncate max-w-[180px]">{line1}</span>
+                                    <span className="block text-xs text-slate-700 group-hover:text-sky-800 truncate max-w-[180px]">
+                                      {line2}
+                                    </span>
+                                  </>
+                                );
+                              })()}
                             </button>
                             <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5 flex-wrap">
                               <span className="font-mono text-slate-400">{app.client_code}</span>
@@ -751,11 +786,6 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}
-                      </td>
-
-                      {/* Assigned Officer */}
-                      <td className="py-3.5 px-4 text-slate-600 whitespace-nowrap">
-                        {app.assigned_user_name || 'Unassigned'}
                       </td>
 
                       {/* Actions */}
