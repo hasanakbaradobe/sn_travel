@@ -18,6 +18,11 @@ import {
   ArrowRightLeft,
   ArrowRight,
   Users,
+  UserPlus,
+  CheckCircle2,
+  LogOut,
+  X,
+  ArrowUpDown,
 } from 'lucide-react';
 import { HotelBooking, HotelBookingStatus, Client, Hotel } from '../types';
 import { ClientAvatar } from '../components/ClientAvatar';
@@ -31,6 +36,8 @@ import {
   getBookingGuests,
   calculateStayNights,
   getSegmentTimingState,
+  formatHotelDateShort,
+  getCheckoutCountdownInfo,
 } from '../utils/hotelPrice';
 import { getLocalDateString } from '../utils/date';
 
@@ -43,6 +50,9 @@ interface HotelsViewProps {
   onRefreshData?: () => void;
 }
 
+type DateQuickFilter = 'all' | 'active' | 'today' | 'upcoming_checkout' | 'multi_hotel' | 'shared_room';
+type SortByOption = 'checkout_asc' | 'checkin_desc' | 'newest' | 'price_desc';
+
 export const HotelsView: React.FC<HotelsViewProps> = ({
   clients = [],
   hotels = [],
@@ -53,16 +63,21 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
 }) => {
   const [bookings, setBookings] = useState<HotelBooking[]>([]);
   const [loading, setLoading] = useState(true);
+  const [updatingStatusId, setUpdatingStatusId] = useState<number | null>(null);
   const [searchTerm, setSearchTerm] = useState(searchFilter);
   const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [dateFilter, setDateFilter] = useState<'all' | 'active' | 'upcoming_checkout' | 'today'>('all');
+  const [hotelFilterId, setHotelFilterId] = useState<string>('all');
+  const [dateFilter, setDateFilter] = useState<DateQuickFilter>('active');
+  const [sortBy, setSortBy] = useState<SortByOption>('checkout_asc');
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
 
-  // Modals
+  // Modals & Quick Action Deep Links
   const [newBookingModalOpen, setNewBookingModalOpen] = useState(false);
   const [selectedBooking, setSelectedBooking] = useState<HotelBooking | null>(null);
   const [detailModalOpen, setDetailModalOpen] = useState(false);
   const [openChangeHotelDirectly, setOpenChangeHotelDirectly] = useState(false);
+  const [openAddRoommateDirectly, setOpenAddRoommateDirectly] = useState(false);
+  const [openQuickPaymentDirectly, setOpenQuickPaymentDirectly] = useState(false);
 
   const todayStr = getLocalDateString();
 
@@ -92,13 +107,68 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
     }
   }, [searchFilter]);
 
-  // Filtered Bookings
-  const filteredBookings = useMemo(() => {
+  // Quick 1-Click Status Update Directly from Card / Table
+  const handleQuickStatusUpdate = async (
+    e: React.MouseEvent,
+    booking: HotelBooking,
+    nextStatus: HotelBookingStatus
+  ) => {
+    e.stopPropagation();
+    if (updatingStatusId === booking.id || booking.status === nextStatus) return;
+    try {
+      setUpdatingStatusId(booking.id);
+      await api.updateHotelBooking(booking.id, { status: nextStatus });
+      await fetchBookings(true);
+      if (onRefreshData) onRefreshData();
+    } catch (err) {
+      console.error('Failed to update status', err);
+    } finally {
+      setUpdatingStatusId(null);
+    }
+  };
+
+  // Metrics & KPI Counts
+  const activeStaysCount = useMemo(() => {
+    return bookings.filter((b) => {
+      const inDate = b.check_in_date ? String(b.check_in_date).slice(0, 10) : '';
+      const outDate = b.check_out_date ? String(b.check_out_date).slice(0, 10) : '';
+      return inDate <= todayStr && outDate >= todayStr && b.status !== 'Cancelled' && b.status !== 'Checked Out';
+    }).length;
+  }, [bookings, todayStr]);
+
+  const upcomingCheckoutsCount = useMemo(() => {
+    return bookings.filter((b) => {
+      const outDate = b.check_out_date ? String(b.check_out_date).slice(0, 10) : '';
+      return outDate >= todayStr && b.status !== 'Cancelled' && b.status !== 'Checked Out';
+    }).length;
+  }, [bookings, todayStr]);
+
+  const todayCheckoutsCount = useMemo(() => {
+    return bookings.filter((b) => {
+      const segs = getBookingStaySegments(b);
+      const hasEventToday =
+        b.check_out_date === todayStr ||
+        b.check_in_date === todayStr ||
+        segs.some((s) => s.check_in_date === todayStr || s.check_out_date === todayStr);
+      return hasEventToday && b.status !== 'Cancelled' && b.status !== 'Checked Out';
+    }).length;
+  }, [bookings, todayStr]);
+
+  const multiHotelOrSharedCount = useMemo(() => {
     return bookings.filter((b) => {
       const segs = getBookingStaySegments(b);
       const guests = getBookingGuests(b);
+      return segs.length > 1 || guests.length > 1;
+    }).length;
+  }, [bookings]);
 
-      // Search term
+  // Filtered & Sorted Bookings
+  const filteredBookings = useMemo(() => {
+    const filtered = bookings.filter((b) => {
+      const segs = getBookingStaySegments(b);
+      const guests = getBookingGuests(b);
+
+      // Search term across all guests and all hotel segments
       if (searchTerm.trim()) {
         const q = searchTerm.toLowerCase().trim();
         const matchesClient = (b.client_name || '').toLowerCase().includes(q);
@@ -134,12 +204,20 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
         }
       }
 
-      // Status
+      // Status Filter
       if (statusFilter !== 'all' && b.status !== statusFilter) {
         return false;
       }
 
-      // Date quick filter
+      // Partner Hotel Filter (matches primary hotel OR any segment hotel)
+      if (hotelFilterId !== 'all') {
+        const targetHotelId = Number(hotelFilterId);
+        const matchesHotelId =
+          b.hotel_id === targetHotelId || segs.some((s) => Number(s.hotel_id) === targetHotelId);
+        if (!matchesHotelId) return false;
+      }
+
+      // Quick Operational Filter
       const inDate = b.check_in_date ? String(b.check_in_date).slice(0, 10) : '';
       const outDate = b.check_out_date ? String(b.check_out_date).slice(0, 10) : '';
 
@@ -158,38 +236,59 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
         if (inDate !== todayStr && outDate !== todayStr && !hasSegmentEventToday) {
           return false;
         }
+      } else if (dateFilter === 'multi_hotel') {
+        if (segs.length <= 1) return false;
+      } else if (dateFilter === 'shared_room') {
+        if (guests.length <= 1) return false;
       }
 
       return true;
     });
-  }, [bookings, searchTerm, statusFilter, dateFilter, todayStr]);
 
-  // Metrics
-  const activeStaysCount = useMemo(() => {
-    return bookings.filter((b) => {
-      const inDate = b.check_in_date ? String(b.check_in_date).slice(0, 10) : '';
-      const outDate = b.check_out_date ? String(b.check_out_date).slice(0, 10) : '';
-      return inDate <= todayStr && outDate >= todayStr && b.status !== 'Cancelled' && b.status !== 'Checked Out';
-    }).length;
-  }, [bookings, todayStr]);
+    // Apply Sort
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'checkout_asc') {
+        // Put active/upcoming checkouts first in chronological order, and Checked Out / Cancelled at bottom
+        const aDone = a.status === 'Checked Out' || a.status === 'Cancelled' ? 1 : 0;
+        const bDone = b.status === 'Checked Out' || b.status === 'Cancelled' ? 1 : 0;
+        if (aDone !== bDone) return aDone - bDone;
+        return String(a.check_out_date).localeCompare(String(b.check_out_date));
+      }
+      if (sortBy === 'checkin_desc') {
+        return String(b.check_in_date).localeCompare(String(a.check_in_date));
+      }
+      if (sortBy === 'price_desc') {
+        const aPrice = parseHotelPriceInput(getBookingPriceString(a)).total || 0;
+        const bPrice = parseHotelPriceInput(getBookingPriceString(b)).total || 0;
+        return bPrice - aPrice;
+      }
+      // newest
+      return b.id - a.id;
+    });
+  }, [bookings, searchTerm, statusFilter, hotelFilterId, dateFilter, sortBy, todayStr]);
 
-  const upcomingCheckoutsCount = useMemo(() => {
-    return bookings.filter((b) => {
-      const outDate = b.check_out_date ? String(b.check_out_date).slice(0, 10) : '';
-      return outDate >= todayStr && b.status !== 'Cancelled' && b.status !== 'Checked Out';
-    }).length;
-  }, [bookings, todayStr]);
-
-  const todayCheckoutsCount = useMemo(() => {
-    return bookings.filter(
-      (b) => b.check_out_date === todayStr && b.status !== 'Cancelled' && b.status !== 'Checked Out'
-    ).length;
-  }, [bookings, todayStr]);
-
-  const handleOpenDetail = (booking: HotelBooking, openChangeHotel: boolean = false) => {
+  const handleOpenDetail = (
+    booking: HotelBooking,
+    options?: { changeHotel?: boolean; addRoommate?: boolean; quickPayment?: boolean }
+  ) => {
     setSelectedBooking(booking);
-    setOpenChangeHotelDirectly(openChangeHotel);
+    setOpenChangeHotelDirectly(Boolean(options?.changeHotel));
+    setOpenAddRoommateDirectly(Boolean(options?.addRoommate));
+    setOpenQuickPaymentDirectly(Boolean(options?.quickPayment));
     setDetailModalOpen(true);
+  };
+
+  const hasActiveFilters =
+    Boolean(searchTerm.trim()) ||
+    statusFilter !== 'all' ||
+    hotelFilterId !== 'all' ||
+    dateFilter !== 'all';
+
+  const handleClearFilters = () => {
+    setSearchTerm('');
+    setStatusFilter('all');
+    setHotelFilterId('all');
+    setDateFilter('all');
   };
 
   const getStatusBadge = (status: HotelBookingStatus) => {
@@ -207,13 +306,34 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
     }
   };
 
+  const getCountdownBadgeStyle = (tone: string) => {
+    switch (tone) {
+      case 'overdue':
+        return 'bg-rose-100 text-rose-800 border-rose-300';
+      case 'today':
+        return 'bg-amber-100 text-amber-950 border-amber-300 animate-pulse';
+      case 'tomorrow':
+        return 'bg-amber-50 text-amber-800 border-amber-200';
+      case 'soon':
+        return 'bg-teal-50 text-teal-800 border-teal-200';
+      case 'upcoming':
+        return 'bg-sky-50 text-sky-800 border-sky-200';
+      case 'done':
+        return 'bg-slate-100 text-slate-600 border-slate-200';
+      case 'cancelled':
+        return 'bg-rose-50 text-rose-700 border-rose-200';
+      default:
+        return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+    }
+  };
+
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-5">
       {/* Top Banner / Title */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-teal-700 text-white flex items-center justify-center shadow-sm">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-teal-700 text-white flex items-center justify-center shadow-sm shrink-0">
               <Building2 className="w-5 h-5" />
             </div>
             <div>
@@ -221,7 +341,7 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                 Hotel Booking & Customer Assignments
               </h1>
               <p className="text-xs sm:text-sm text-slate-500">
-                Assign partner hotels & multi-hotel date changes on the same card with automatic Calendar & Task checkout sync.
+                Manage single or shared rooms, multi-hotel date changes on one card, and automatic Calendar & Task check-outs.
               </p>
             </div>
           </div>
@@ -241,7 +361,7 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
 
           <button
             onClick={() => setNewBookingModalOpen(true)}
-            className="px-4 py-2.5 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition flex items-center gap-2"
+            className="px-4 py-2.5 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition flex items-center gap-2 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Assign Hotel</span>
@@ -249,137 +369,279 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
         </div>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs">
+      {/* Interactive KPI Filter Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <button
+          type="button"
+          onClick={() => setDateFilter((prev) => (prev === 'active' ? 'all' : 'active'))}
+          className={`p-4 rounded-2xl border text-left transition cursor-pointer ${
+            dateFilter === 'active'
+              ? 'bg-teal-50/70 border-teal-500 ring-2 ring-teal-500/20 shadow-sm'
+              : 'bg-white border-slate-200 hover:border-teal-300 shadow-2xs'
+          }`}
+        >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Active Stays</span>
-            <span className="w-8 h-8 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center">
+            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Active Stays</span>
+            <span className="w-8 h-8 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center border border-teal-100">
               <BedDouble className="w-4 h-4" />
             </span>
           </div>
           <div className="text-2xl font-black text-slate-900 mt-2">{activeStaysCount}</div>
-          <span className="text-[11px] text-teal-700 font-medium">Currently in hotel</span>
-        </div>
+          <span className="text-[11px] text-teal-700 font-semibold">
+            {dateFilter === 'active' ? 'Filtering active stays • Click to reset' : 'Currently in hotel (Click to filter)'}
+          </span>
+        </button>
 
-        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs">
+        <button
+          type="button"
+          onClick={() => setDateFilter((prev) => (prev === 'today' ? 'all' : 'today'))}
+          className={`p-4 rounded-2xl border text-left transition cursor-pointer ${
+            dateFilter === 'today'
+              ? 'bg-amber-50/80 border-amber-500 ring-2 ring-amber-500/20 shadow-sm'
+              : 'bg-white border-slate-200 hover:border-amber-300 shadow-2xs'
+          }`}
+        >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Today&apos;s Check-outs</span>
-            <span className="w-8 h-8 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center">
+            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Today&apos;s Activity</span>
+            <span className="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center border border-amber-100">
               <Clock className="w-4 h-4" />
             </span>
           </div>
           <div className="text-2xl font-black text-slate-900 mt-2">{todayCheckoutsCount}</div>
-          <span className="text-[11px] text-amber-700 font-medium">Scheduled for today</span>
-        </div>
+          <span className="text-[11px] text-amber-700 font-semibold">
+            {dateFilter === 'today' ? 'Filtering today • Click to reset' : 'Check-ins / Check-outs today'}
+          </span>
+        </button>
 
-        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs">
+        <button
+          type="button"
+          onClick={() =>
+            setDateFilter((prev) => (prev === 'upcoming_checkout' ? 'all' : 'upcoming_checkout'))
+          }
+          className={`p-4 rounded-2xl border text-left transition cursor-pointer ${
+            dateFilter === 'upcoming_checkout'
+              ? 'bg-emerald-50/80 border-emerald-500 ring-2 ring-emerald-500/20 shadow-sm'
+              : 'bg-white border-slate-200 hover:border-emerald-300 shadow-2xs'
+          }`}
+        >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Upcoming Check-outs</span>
-            <span className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
+            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Upcoming Check-outs</span>
+            <span className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-100">
               <Calendar className="w-4 h-4" />
             </span>
           </div>
           <div className="text-2xl font-black text-slate-900 mt-2">{upcomingCheckoutsCount}</div>
-          <span className="text-[11px] text-emerald-700 font-medium">Synced with Calendar</span>
-        </div>
+          <span className="text-[11px] text-emerald-700 font-semibold">
+            {dateFilter === 'upcoming_checkout'
+              ? 'Filtering upcoming • Click to reset'
+              : 'Synced with Agency Calendar'}
+          </span>
+        </button>
 
-        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs">
+        <button
+          type="button"
+          onClick={() => setDateFilter((prev) => (prev === 'multi_hotel' ? 'all' : 'multi_hotel'))}
+          className={`p-4 rounded-2xl border text-left transition cursor-pointer ${
+            dateFilter === 'multi_hotel' || dateFilter === 'shared_room'
+              ? 'bg-indigo-50/80 border-indigo-500 ring-2 ring-indigo-500/20 shadow-sm'
+              : 'bg-white border-slate-200 hover:border-indigo-300 shadow-2xs'
+          }`}
+        >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Partner Hotels</span>
-            <span className="w-8 h-8 rounded-lg bg-sky-50 text-sky-700 flex items-center justify-center">
-              <Building2 className="w-4 h-4" />
+            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+              Hotel Changes & Shared
+            </span>
+            <span className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center border border-indigo-100">
+              <ArrowRightLeft className="w-4 h-4" />
             </span>
           </div>
-          <div className="text-2xl font-black text-slate-900 mt-2">{hotels.length}</div>
-          <span className="text-[11px] text-sky-700 font-medium">Configured in Settings</span>
-        </div>
+          <div className="text-2xl font-black text-slate-900 mt-2">{multiHotelOrSharedCount}</div>
+          <span className="text-[11px] text-indigo-700 font-semibold">
+            {hotels.length} Partner Hotels configured
+          </span>
+        </button>
       </div>
 
-      {/* Filter & Search Bar */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row items-center justify-between gap-3">
-        {/* Search */}
-        <div className="relative w-full md:w-80">
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Search by client, passport, hotel, comments..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-9 pr-3 py-2 bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 transition"
-          />
+      {/* Operator Toolbar: Search, Quick Filter Chips, Hotel Filter, Status Filter, Sort & View Mode */}
+      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-3">
+        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+          {/* Search Input */}
+          <div className="relative flex-1 max-w-full lg:max-w-md">
+            <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search client name, passport, hotel, room, reference, notes..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full pl-9 pr-8 py-2 bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 transition"
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 rounded-md"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Right Controls: Partner Hotel Dropdown, Status Dropdown, Sort Dropdown, View Switcher */}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Filter by Partner Hotel */}
+            <select
+              value={hotelFilterId}
+              onChange={(e) => setHotelFilterId(e.target.value)}
+              className="px-3 py-2 bg-slate-50 hover:bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500"
+            >
+              <option value="all">All Partner Hotels ({hotels.length})</option>
+              {hotels.map((h) => (
+                <option key={h.id} value={String(h.id)}>
+                  {h.name} {h.city ? `(${h.city})` : ''}
+                </option>
+              ))}
+            </select>
+
+            {/* Filter by Status */}
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-3 py-2 bg-slate-50 hover:bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500"
+            >
+              <option value="all">All Statuses</option>
+              <option value="Confirmed">Confirmed</option>
+              <option value="Checked In">Checked In</option>
+              <option value="Checked Out">Checked Out</option>
+              <option value="Cancelled">Cancelled</option>
+            </select>
+
+            {/* Sort By */}
+            <div className="relative flex items-center">
+              <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as SortByOption)}
+                className="pl-7 pr-3 py-2 bg-slate-50 hover:bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500"
+              >
+                <option value="checkout_asc">Sort: Check-out Soonest</option>
+                <option value="checkin_desc">Sort: Check-in Date</option>
+                <option value="newest">Sort: Newest Created</option>
+                <option value="price_desc">Sort: Highest Total Paid</option>
+              </select>
+            </div>
+
+            {/* Grid / Table View Toggle */}
+            <div className="flex items-center border border-slate-200 rounded-xl overflow-hidden bg-slate-50 p-0.5 ml-auto sm:ml-0">
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                title="Card Grid View"
+                className={`p-1.5 rounded-lg transition cursor-pointer ${
+                  viewMode === 'grid'
+                    ? 'bg-white text-teal-800 shadow-2xs font-bold'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <LayoutGrid className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                title="Compact Table View"
+                className={`p-1.5 rounded-lg transition cursor-pointer ${
+                  viewMode === 'table'
+                    ? 'bg-white text-teal-800 shadow-2xs font-bold'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <List className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
         </div>
 
-        {/* Quick Date Filters */}
-        <div className="flex items-center gap-1.5 w-full md:w-auto overflow-x-auto pb-1 md:pb-0">
-          <button
-            onClick={() => setDateFilter('all')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition ${
-              dateFilter === 'all' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            All Bookings ({bookings.length})
-          </button>
-          <button
-            onClick={() => setDateFilter('active')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition ${
-              dateFilter === 'active' ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            Active Stays ({activeStaysCount})
-          </button>
-          <button
-            onClick={() => setDateFilter('upcoming_checkout')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition ${
-              dateFilter === 'upcoming_checkout' ? 'bg-emerald-700 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            Upcoming Check-outs ({upcomingCheckoutsCount})
-          </button>
-          <button
-            onClick={() => setDateFilter('today')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition ${
-              dateFilter === 'today' ? 'bg-amber-700 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            Today ({todayCheckoutsCount})
-          </button>
-        </div>
-
-        {/* Status Dropdown & View Mode */}
-        <div className="flex items-center gap-2 w-full md:w-auto justify-end">
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500"
-          >
-            <option value="all">All Statuses</option>
-            <option value="Confirmed">Confirmed</option>
-            <option value="Checked In">Checked In</option>
-            <option value="Checked Out">Checked Out</option>
-            <option value="Cancelled">Cancelled</option>
-          </select>
-
-          <div className="flex items-center border border-slate-200 rounded-xl overflow-hidden bg-slate-50 p-0.5">
+        {/* Quick Filter Pills Row */}
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
             <button
-              onClick={() => setViewMode('grid')}
-              title="Grid View"
-              className={`p-1.5 rounded-lg transition ${
-                viewMode === 'grid' ? 'bg-white text-teal-800 shadow-2xs font-bold' : 'text-slate-500 hover:text-slate-800'
+              type="button"
+              onClick={() => setDateFilter('all')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                dateFilter === 'all'
+                  ? 'bg-slate-900 text-white shadow-2xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
-              <LayoutGrid className="w-3.5 h-3.5" />
+              All ({bookings.length})
             </button>
             <button
-              onClick={() => setViewMode('table')}
-              title="Table View"
-              className={`p-1.5 rounded-lg transition ${
-                viewMode === 'table' ? 'bg-white text-teal-800 shadow-2xs font-bold' : 'text-slate-500 hover:text-slate-800'
+              type="button"
+              onClick={() => setDateFilter('active')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                dateFilter === 'active'
+                  ? 'bg-teal-700 text-white shadow-2xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
-              <List className="w-3.5 h-3.5" />
+              Active Stays ({activeStaysCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setDateFilter('today')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                dateFilter === 'today'
+                  ? 'bg-amber-700 text-white shadow-2xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              Today ({todayCheckoutsCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setDateFilter('upcoming_checkout')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                dateFilter === 'upcoming_checkout'
+                  ? 'bg-emerald-700 text-white shadow-2xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              Upcoming Check-outs ({upcomingCheckoutsCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setDateFilter('multi_hotel')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition cursor-pointer flex items-center gap-1 ${
+                dateFilter === 'multi_hotel'
+                  ? 'bg-indigo-700 text-white shadow-2xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              <ArrowRightLeft className="w-3 h-3" />
+              <span>Multi-Hotel Cards</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDateFilter('shared_room')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition cursor-pointer flex items-center gap-1 ${
+                dateFilter === 'shared_room'
+                  ? 'bg-teal-800 text-white shadow-2xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              <Users className="w-3 h-3" />
+              <span>Shared Rooms</span>
             </button>
           </div>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              className="text-xs font-bold text-rose-600 hover:text-rose-800 px-2.5 py-1 rounded-lg hover:bg-rose-50 transition whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Reset Filters
+            </button>
+          )}
         </div>
       </div>
 
@@ -396,28 +658,41 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
           </div>
           <h3 className="font-bold text-slate-900 text-base">No Hotel Bookings Found</h3>
           <p className="text-xs text-slate-500 max-w-sm mx-auto">
-            {searchTerm || statusFilter !== 'all' || dateFilter !== 'all'
-              ? 'No reservations matched your active filters. Try clearing your search.'
-              : 'Assign a hotel to one of your customers. Their check-out date will automatically appear on the Calendar and create a staff task.'}
+            {hasActiveFilters
+              ? 'No reservations matched your active search or filters.'
+              : 'Assign a hotel to one or more customers. Their check-out date will automatically sync with the Agency Calendar and create a staff task.'}
           </p>
-          <button
-            onClick={() => setNewBookingModalOpen(true)}
-            className="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-semibold shadow-sm inline-flex items-center gap-1.5"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Assign First Hotel</span>
-          </button>
+          <div className="flex items-center justify-center gap-2">
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleClearFilters}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer"
+              >
+                Clear All Filters
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setNewBookingModalOpen(true)}
+              className="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-semibold shadow-sm inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Assign Hotel</span>
+            </button>
+          </div>
         </div>
       ) : viewMode === 'grid' ? (
         /* GRID VIEW */
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filteredBookings.map((b) => {
             const segments = getBookingStaySegments(b);
             const guests = getBookingGuests(b);
             const isMultiHotel = segments.length > 1;
             const totalNights = calculateStayNights(b.check_in_date, b.check_out_date);
-            const isCheckoutToday = b.check_out_date === todayStr;
-            const isOverdue = b.check_out_date < todayStr && b.status !== 'Checked Out' && b.status !== 'Cancelled';
+            const countdown = getCheckoutCountdownInfo(b.check_in_date, b.check_out_date, todayStr, b.status);
+            const priceStr = getBookingPriceString(b);
+            const parsedPrice = parseHotelPriceInput(priceStr);
 
             // Determine the currently active hotel segment (if today falls inside one) or the latest segment
             const activeSeg =
@@ -427,69 +702,115 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
             return (
               <div
                 key={b.id}
-                onClick={() => handleOpenDetail(b, false)}
-                className="bg-white rounded-2xl border border-slate-200 hover:border-teal-400 p-5 shadow-2xs hover:shadow-md transition cursor-pointer flex flex-col justify-between group"
+                onClick={() => handleOpenDetail(b)}
+                className={`bg-white rounded-2xl border p-4 sm:p-5 shadow-2xs hover:shadow-md transition cursor-pointer flex flex-col justify-between group ${
+                  countdown.tone === 'overdue'
+                    ? 'border-rose-300 hover:border-rose-400'
+                    : countdown.tone === 'today'
+                    ? 'border-amber-300 hover:border-amber-400'
+                    : 'border-slate-200 hover:border-teal-400'
+                }`}
               >
-                <div>
-                  {/* Top Header: Current/Latest Hotel Name + Multi-Hotel / Shared Room Badges + Status */}
-                  <div className="flex items-start justify-between gap-2 mb-3">
-                    <div className="min-w-0">
+                <div className="space-y-3.5">
+                  {/* Card Top Header: Active Hotel + City + Status & Urgency Countdown */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        <Building2 className="w-4 h-4 text-teal-700 shrink-0" />
-                        <h3 className="font-bold text-slate-900 text-sm group-hover:text-teal-900 transition truncate">
-                          {activeSeg?.hotel_name || b.hotel_name}
-                        </h3>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5 ml-5.5">
-                        {(activeSeg?.hotel_city || b.hotel_city) && (
-                          <p className="text-[11px] text-slate-500 flex items-center gap-1">
-                            <MapPin className="w-3 h-3 text-slate-400" />
-                            {activeSeg?.hotel_city || b.hotel_city}
-                          </p>
-                        )}
-                        {guests.length > 1 && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-bold">
-                            <Users className="w-2.5 h-2.5 text-teal-700" />
-                            <span>{guests.length} Clients in Room</span>
-                          </span>
-                        )}
-                        {isMultiHotel && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold">
-                            <ArrowRightLeft className="w-2.5 h-2.5 text-indigo-600" />
-                            <span>{segments.length} Hotels</span>
-                          </span>
-                        )}
+                        <div className="w-7 h-7 rounded-lg bg-teal-50 text-teal-700 border border-teal-100 flex items-center justify-center shrink-0">
+                          <Building2 className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="font-bold text-slate-900 text-sm group-hover:text-teal-800 transition truncate">
+                            {activeSeg?.hotel_name || b.hotel_name}
+                          </h3>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                            {(activeSeg?.hotel_city || b.hotel_city) && (
+                              <span className="flex items-center gap-0.5 truncate">
+                                <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                                {activeSeg?.hotel_city || b.hotel_city}
+                              </span>
+                            )}
+                            <span className="text-slate-300">•</span>
+                            <span className="font-mono text-[10px] text-slate-400">{b.booking_reference}</span>
+                          </div>
+                        </div>
                       </div>
                     </div>
 
-                    <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${getStatusBadge(b.status)}`}>
-                      {b.status}
-                    </span>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span
+                        className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${getStatusBadge(
+                          b.status
+                        )}`}
+                      >
+                        {b.status}
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${getCountdownBadgeStyle(
+                          countdown.tone
+                        )}`}
+                      >
+                        {countdown.shortLabel}
+                      </span>
+                    </div>
                   </div>
 
-                  {/* Customer(s) in Room Card */}
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/80 mb-3 space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="space-y-2 min-w-0 flex-1">
-                        {guests.map((guest, idx) => (
-                          <div key={guest.client_id} className="flex items-center gap-2.5 min-w-0">
+                  {/* Section 1: Customers in This Room (with direct + Client button & clickable profile link) */}
+                  <div className="p-3 bg-slate-50/90 rounded-xl border border-slate-200/80 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+                        <Users className="w-3 h-3 text-teal-700" />
+                        <span>
+                          {guests.length > 1 ? `Room Guests (${guests.length} Clients)` : 'Assigned Client'}
+                        </span>
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenDetail(b, { addRoommate: true });
+                        }}
+                        title="Assign another client to share this same room"
+                        className="px-2 py-0.5 rounded-md bg-white hover:bg-teal-50 text-teal-800 border border-slate-200 hover:border-teal-300 text-[10px] font-bold flex items-center gap-1 transition shadow-2xs cursor-pointer"
+                      >
+                        <UserPlus className="w-2.5 h-2.5 text-teal-700" />
+                        <span>+ Client</span>
+                      </button>
+                    </div>
+
+                    <div className="space-y-2">
+                      {guests.map((guest, idx) => (
+                        <div
+                          key={guest.client_id}
+                          className="flex items-center justify-between gap-2 min-w-0 bg-white p-2 rounded-lg border border-slate-200/70"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
                             <ClientAvatar
                               fullName={guest.client_name || 'Client'}
                               photoUrl={guest.client_photo_url}
-                              size={guests.length > 1 ? 'sm' : 'md'}
+                              size="sm"
                               className="ring-1 ring-slate-300 shrink-0"
                             />
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5">
-                                <span className="font-bold text-xs text-slate-900 truncate">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenClient(guest.client_id);
+                                  }}
+                                  title="Open Client Profile"
+                                  className="font-bold text-xs text-slate-900 hover:text-teal-700 hover:underline truncate text-left cursor-pointer"
+                                >
                                   {guest.client_name}
-                                </span>
+                                </button>
                                 {guests.length > 1 && (
                                   <span
                                     className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded shrink-0 ${
                                       idx === 0
                                         ? 'bg-teal-700 text-white'
-                                        : 'bg-slate-200 text-slate-700'
+                                        : 'bg-slate-100 text-slate-700 border border-slate-200'
                                     }`}
                                   >
                                     {idx === 0 ? 'Primary' : `#${idx + 1}`}
@@ -497,44 +818,51 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                                 )}
                               </div>
                               <div className="text-[11px] text-slate-500 font-mono truncate">
-                                {guest.passport_number || guest.client_code}
+                                {guest.passport_number || guest.client_code || 'No Passport'}
                               </div>
                             </div>
                           </div>
-                        ))}
-                      </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
 
-                      {/* Quick "+ Change Hotel" button directly on the card */}
+                  {/* Section 2: Stay Dates & Hotel Journey Timeline (Supports Single or Multi-Hotel on Same Card) */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between px-1">
+                      <span className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+                        <Calendar className="w-3 h-3 text-indigo-700" />
+                        <span>
+                          {isMultiHotel ? `Hotel Stay Timeline (${segments.length} Hotels)` : 'Stay Schedule & Room'}
+                        </span>
+                      </span>
+
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleOpenDetail(b, true);
+                          handleOpenDetail(b, { changeHotel: true });
                         }}
                         title="Assign a different hotel by check-in & check-out date on this same card"
-                        className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-bold flex items-center gap-1 shrink-0 transition shadow-2xs cursor-pointer"
+                        className="px-2 py-0.5 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
                       >
-                        <ArrowRightLeft className="w-3 h-3 text-indigo-600" />
+                        <ArrowRightLeft className="w-2.5 h-2.5 text-indigo-600" />
                         <span>+ Change Hotel</span>
                       </button>
                     </div>
-                  </div>
 
-                  {/* Dates, Multi-Hotel Stay Breakdown & Room Info on Same Card */}
-                  <div className="space-y-2 text-xs mb-3">
                     {isMultiHotel ? (
                       <div className="p-2.5 rounded-xl bg-indigo-50/40 border border-indigo-200/80 space-y-2">
                         <div className="flex items-center justify-between text-[11px] pb-1.5 border-b border-indigo-100">
-                          <span className="font-bold text-indigo-950 flex items-center gap-1">
-                            <Calendar className="w-3.5 h-3.5 text-indigo-700" />
-                            {b.check_in_date} → {b.check_out_date}
+                          <span className="font-bold text-indigo-950">
+                            {formatHotelDateShort(b.check_in_date)} → {formatHotelDateShort(b.check_out_date, true)}
                           </span>
                           <span className="font-bold text-indigo-800 bg-white px-2 py-0.5 rounded border border-indigo-200 text-[10px]">
                             Total {totalNights} {totalNights === 1 ? 'Night' : 'Nights'}
                           </span>
                         </div>
 
-                        {/* Chronological Hotel Stays by Check-in & Check-out Date on Same Card */}
+                        {/* Connected Step-by-Step Multi-Hotel Timeline */}
                         <div className="space-y-1.5">
                           {segments.map((seg, idx) => {
                             const segNights = calculateStayNights(seg.check_in_date, seg.check_out_date);
@@ -544,10 +872,10 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                                 key={seg.id}
                                 className={`p-2 rounded-lg border text-[11px] transition ${
                                   timing === 'current'
-                                    ? 'bg-white border-teal-300 shadow-2xs'
+                                    ? 'bg-white border-teal-400 shadow-2xs'
                                     : timing === 'past'
                                     ? 'bg-slate-50/80 border-slate-200/80 text-slate-500'
-                                    : 'bg-white/90 border-indigo-100'
+                                    : 'bg-white/95 border-indigo-100'
                                 }`}
                               >
                                 <div className="flex items-center justify-between gap-1.5">
@@ -566,6 +894,11 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                                     <span className="font-bold text-slate-900 truncate" title={seg.hotel_name}>
                                       {seg.hotel_name}
                                     </span>
+                                    {timing === 'current' && (
+                                      <span className="text-[9px] font-extrabold px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800">
+                                        Current
+                                      </span>
+                                    )}
                                   </div>
                                   <span className="text-[10px] font-bold text-teal-800 bg-teal-50 px-1.5 py-0.2 rounded border border-teal-200 shrink-0">
                                     {segNights}N
@@ -573,13 +906,15 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                                 </div>
 
                                 <div className="flex items-center justify-between gap-2 mt-1 text-[10px] text-slate-600">
-                                  <span className="font-mono font-semibold text-slate-700 flex items-center gap-1">
-                                    <span>{seg.check_in_date}</span>
+                                  <span className="font-semibold text-slate-700 flex items-center gap-1">
+                                    <span>{formatHotelDateShort(seg.check_in_date)}</span>
                                     <ArrowRight className="w-2.5 h-2.5 text-slate-400" />
-                                    <span className="text-emerald-800 font-bold">{seg.check_out_date}</span>
+                                    <span className="text-emerald-800 font-bold">
+                                      {formatHotelDateShort(seg.check_out_date)}
+                                    </span>
                                   </span>
                                   {seg.room_type_name && (
-                                    <span className="truncate max-w-[110px] text-slate-500" title={seg.room_type_name}>
+                                    <span className="truncate max-w-[120px] text-slate-500" title={seg.room_type_name}>
                                       {seg.room_type_name}
                                     </span>
                                   )}
@@ -590,81 +925,115 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                         </div>
                       </div>
                     ) : (
-                      <>
-                        <div className="flex items-center justify-between text-slate-600 bg-teal-50/50 p-2 rounded-lg border border-teal-100/60">
-                          <span className="flex items-center gap-1 font-medium text-teal-950">
-                            <Calendar className="w-3.5 h-3.5 text-teal-700" />
-                            {b.check_in_date} → {b.check_out_date}
+                      <div className="p-2.5 rounded-xl bg-teal-50/50 border border-teal-100 space-y-1.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-bold text-teal-950 flex items-center gap-1.5">
+                            <span>{formatHotelDateShort(b.check_in_date)}</span>
+                            <ArrowRight className="w-3 h-3 text-teal-600" />
+                            <span className="text-emerald-900">{formatHotelDateShort(b.check_out_date, true)}</span>
                           </span>
                           <span className="font-bold text-teal-800 bg-white px-2 py-0.5 rounded border border-teal-200 text-[11px]">
                             {totalNights} {totalNights === 1 ? 'Night' : 'Nights'}
                           </span>
                         </div>
-
-                        {b.room_type_name && (
-                          <div className="flex items-center justify-between text-[11px] text-slate-600 px-1">
-                            <span className="flex items-center gap-1">
-                              <BedDouble className="w-3.5 h-3.5 text-slate-400" />
-                              Room:
-                            </span>
-                            <span className="font-semibold text-slate-800 truncate max-w-[150px]">{b.room_type_name}</span>
-                          </div>
-                        )}
-                      </>
-                    )}
-
-                    {(() => {
-                      const priceStr = getBookingPriceString(b);
-                      const parsed = parseHotelPriceInput(priceStr);
-                      if (parsed.total === null) return null;
-                      return (
-                        <div className="flex items-center justify-between text-[11px] bg-emerald-50/70 px-2.5 py-1.5 rounded-lg border border-emerald-200/70 text-emerald-950">
-                          <span className="flex items-center gap-1 font-medium truncate">
-                            <DollarSign className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                            {parsed.steps.length > 1 ? (
-                              <span className="font-mono font-semibold text-emerald-800 truncate" title={parsed.cleanExpression || ''}>
-                                {parsed.cleanExpression}
-                              </span>
-                            ) : (
-                              <span>Price Paid</span>
-                            )}
+                        <div className="flex items-center justify-between text-[11px] text-slate-600">
+                          <span className="flex items-center gap-1">
+                            <BedDouble className="w-3.5 h-3.5 text-teal-700" />
+                            <span className="font-medium text-slate-800">{b.room_type_name || 'Standard Room'}</span>
                           </span>
-                          <span className="font-extrabold text-emerald-900 bg-white px-2 py-0.5 rounded border border-emerald-200 ml-1.5 shrink-0">
-                            {parsed.steps.length > 1 ? `= ${parsed.total.toLocaleString()}` : parsed.total.toLocaleString()}
+                          <span className="font-mono text-[10px] text-slate-400">
+                            {b.check_in_date} → {b.check_out_date}
                           </span>
                         </div>
-                      );
-                    })()}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Section 3: Price & Payment Breakdown with Quick "+ Pay" Button */}
+                  <div className="flex items-center justify-between text-[11px] bg-emerald-50/70 px-3 py-2 rounded-xl border border-emerald-200/70 text-emerald-950">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                      <DollarSign className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                      {parsedPrice.total !== null ? (
+                        <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                          {parsedPrice.steps.length > 1 ? (
+                            <span
+                              className="font-mono font-semibold text-emerald-800 truncate"
+                              title={parsedPrice.cleanExpression || ''}
+                            >
+                              {parsedPrice.cleanExpression} =
+                            </span>
+                          ) : (
+                            <span className="font-medium text-emerald-900">Paid:</span>
+                          )}
+                          <span className="font-extrabold text-emerald-950 bg-white px-2 py-0.2 rounded border border-emerald-200">
+                            {parsedPrice.total.toLocaleString()}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-slate-500 italic">No payment recorded</span>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleOpenDetail(b, { quickPayment: true });
+                      }}
+                      title="Record an extension or hotel change payment (+)"
+                      className="px-2 py-0.5 rounded-md bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-bold flex items-center gap-0.5 shrink-0 ml-2 transition cursor-pointer"
+                    >
+                      <Plus className="w-2.5 h-2.5" />
+                      <span>Pay</span>
+                    </button>
                   </div>
 
                   {/* Comment / Special Request Preview */}
                   {b.comment && (
-                    <div className="p-2.5 bg-amber-50/80 border border-amber-200/80 rounded-xl text-xs text-amber-950 line-clamp-2 leading-relaxed mb-3 flex items-start gap-1.5">
+                    <div className="p-2.5 bg-amber-50/80 border border-amber-200/80 rounded-xl text-xs text-amber-950 line-clamp-2 leading-relaxed flex items-start gap-1.5">
                       <FileText className="w-3.5 h-3.5 text-amber-700 mt-0.5 shrink-0" />
                       <span className="italic">{b.comment}</span>
                     </div>
                   )}
                 </div>
 
-                {/* Footer Sync & Status */}
-                <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                  <span className="flex items-center gap-1 text-slate-500">
-                    <Sparkles className="w-3.5 h-3.5 text-teal-600" />
-                    <span>Check-out on Calendar & Tasks</span>
-                  </span>
+                {/* Card Footer: 1-Click Status Action (Check In / Check Out) & Open Details */}
+                <div className="pt-3 mt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px]">
+                  <div className="flex items-center gap-1.5">
+                    {b.status === 'Confirmed' && (
+                      <button
+                        type="button"
+                        disabled={updatingStatusId === b.id}
+                        onClick={(e) => handleQuickStatusUpdate(e, b, 'Checked In')}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] flex items-center gap-1 shadow-2xs transition cursor-pointer disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>{updatingStatusId === b.id ? 'Updating...' : 'Check In'}</span>
+                      </button>
+                    )}
+                    {b.status === 'Checked In' && (
+                      <button
+                        type="button"
+                        disabled={updatingStatusId === b.id}
+                        onClick={(e) => handleQuickStatusUpdate(e, b, 'Checked Out')}
+                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-bold text-[11px] flex items-center gap-1 shadow-2xs transition cursor-pointer disabled:opacity-50"
+                      >
+                        <LogOut className="w-3 h-3" />
+                        <span>{updatingStatusId === b.id ? 'Updating...' : 'Check Out'}</span>
+                      </button>
+                    )}
+                    {(b.status === 'Checked Out' || b.status === 'Cancelled') && (
+                      <span className="flex items-center gap-1 text-slate-400">
+                        <Sparkles className="w-3.5 h-3.5 text-teal-600" />
+                        <span>Synced with Calendar</span>
+                      </span>
+                    )}
+                  </div>
 
-                  {isCheckoutToday ? (
-                    <span className="px-2 py-0.5 bg-amber-100 text-amber-900 font-bold rounded-md animate-pulse">
-                      Checkout Today
-                    </span>
-                  ) : isOverdue ? (
-                    <span className="px-2 py-0.5 bg-rose-100 text-rose-800 font-bold rounded-md">Past Checkout</span>
-                  ) : (
-                    <span className="text-teal-700 font-semibold flex items-center gap-0.5 group-hover:translate-x-0.5 transition">
-                      <span>View</span>
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </span>
-                  )}
+                  <span className="text-teal-700 font-bold flex items-center gap-0.5 group-hover:translate-x-0.5 transition">
+                    <span>Manage Card</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </span>
                 </div>
               </div>
             );
@@ -679,13 +1048,11 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                 <tr>
                   <th className="py-3 px-4">Ref / Hotels Assigned</th>
                   <th className="py-3 px-4">Customers in Room</th>
-                  <th className="py-3 px-4">Check-in</th>
-                  <th className="py-3 px-4">Check-out</th>
+                  <th className="py-3 px-4">Stay Dates & Urgency</th>
                   <th className="py-3 px-4">Room Type</th>
                   <th className="py-3 px-4">Price / Payments</th>
-                  <th className="py-3 px-4">Comment</th>
                   <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                  <th className="py-3 px-4 text-right">Quick Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -694,13 +1061,20 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                   const guests = getBookingGuests(b);
                   const isMultiHotel = segments.length > 1;
                   const parsedPrice = parseHotelPriceInput(getBookingPriceString(b));
+                  const countdown = getCheckoutCountdownInfo(
+                    b.check_in_date,
+                    b.check_out_date,
+                    todayStr,
+                    b.status
+                  );
+
                   return (
                     <tr
                       key={b.id}
-                      onClick={() => handleOpenDetail(b, false)}
+                      onClick={() => handleOpenDetail(b)}
                       className="hover:bg-teal-50/40 transition cursor-pointer"
                     >
-                      <td className="py-3 px-4">
+                      <td className="py-3 px-4 align-top">
                         <div className="flex items-center gap-1.5">
                           <span className="font-bold text-slate-900">{b.hotel_name}</span>
                           {isMultiHotel && (
@@ -712,13 +1086,13 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                         </div>
                         <div className="text-[11px] text-slate-400 font-mono">{b.booking_reference}</div>
                         {isMultiHotel && (
-                          <div className="mt-1 space-y-0.5">
+                          <div className="mt-1.5 space-y-0.5">
                             {segments.map((seg, idx) => (
                               <div key={seg.id} className="text-[10px] text-slate-600 flex items-center gap-1">
                                 <span className="font-bold text-indigo-700">#{idx + 1}:</span>
                                 <span className="font-medium text-slate-800">{seg.hotel_name}</span>
-                                <span className="text-slate-400 font-mono">
-                                  ({seg.check_in_date} → {seg.check_out_date})
+                                <span className="text-slate-400">
+                                  ({formatHotelDateShort(seg.check_in_date)} → {formatHotelDateShort(seg.check_out_date)})
                                 </span>
                               </div>
                             ))}
@@ -726,7 +1100,7 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                         )}
                       </td>
 
-                      <td className="py-3 px-4">
+                      <td className="py-3 px-4 align-top">
                         <div className="space-y-1.5">
                           {guests.map((guest, idx) => (
                             <div key={guest.client_id} className="flex items-center gap-2">
@@ -737,7 +1111,16 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                               />
                               <div>
                                 <div className="flex items-center gap-1.5">
-                                  <span className="font-semibold text-slate-800">{guest.client_name}</span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onOpenClient(guest.client_id);
+                                    }}
+                                    className="font-semibold text-slate-800 hover:text-teal-700 hover:underline text-left cursor-pointer"
+                                  >
+                                    {guest.client_name}
+                                  </button>
                                   {guests.length > 1 && (
                                     <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-teal-50 text-teal-800 border border-teal-200">
                                       #{idx + 1}
@@ -751,21 +1134,34 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                         </div>
                       </td>
 
-                      <td className="py-3 px-4 font-medium text-slate-700">{b.check_in_date}</td>
-
-                      <td className="py-3 px-4 font-bold text-emerald-800">
-                        <div>{b.check_out_date}</div>
-                        <div className="text-[10px] text-slate-400 font-normal">
-                          {calculateStayNights(b.check_in_date, b.check_out_date)} nights
+                      <td className="py-3 px-4 align-top">
+                        <div className="font-bold text-slate-900">
+                          {formatHotelDateShort(b.check_in_date)} → {formatHotelDateShort(b.check_out_date, true)}
+                        </div>
+                        <div className="flex items-center gap-1.5 mt-1">
+                          <span className="text-[10px] font-semibold text-slate-500">
+                            {calculateStayNights(b.check_in_date, b.check_out_date)} nights
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.2 rounded border ${getCountdownBadgeStyle(
+                              countdown.tone
+                            )}`}
+                          >
+                            {countdown.shortLabel}
+                          </span>
                         </div>
                       </td>
 
-                      <td className="py-3 px-4 text-slate-700">{b.room_type_name || 'Standard'}</td>
+                      <td className="py-3 px-4 align-top text-slate-700 font-medium">
+                        {b.room_type_name || 'Standard'}
+                      </td>
 
-                      <td className="py-3 px-4">
+                      <td className="py-3 px-4 align-top">
                         {parsedPrice.total !== null ? (
                           <div>
-                            <div className="font-bold text-emerald-900">{parsedPrice.total.toLocaleString()}</div>
+                            <div className="font-extrabold text-emerald-900">
+                              {parsedPrice.total.toLocaleString()}
+                            </div>
                             {parsedPrice.steps.length > 1 && (
                               <div className="text-[10px] font-mono text-emerald-700">
                                 {parsedPrice.cleanExpression}
@@ -777,32 +1173,67 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                         )}
                       </td>
 
-                      <td className="py-3 px-4 max-w-xs truncate text-slate-500 italic">{b.comment || '—'}</td>
-
-                      <td className="py-3 px-4">
-                        <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${getStatusBadge(b.status)}`}>
+                      <td className="py-3 px-4 align-top">
+                        <span
+                          className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${getStatusBadge(
+                            b.status
+                          )}`}
+                        >
                           {b.status}
                         </span>
                       </td>
 
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <td className="py-3 px-4 align-top text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
+                          {b.status === 'Confirmed' && (
+                            <button
+                              type="button"
+                              disabled={updatingStatusId === b.id}
+                              onClick={(e) => handleQuickStatusUpdate(e, b, 'Checked In')}
+                              className="px-2 py-1 text-[10px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition cursor-pointer"
+                            >
+                              Check In
+                            </button>
+                          )}
+                          {b.status === 'Checked In' && (
+                            <button
+                              type="button"
+                              disabled={updatingStatusId === b.id}
+                              onClick={(e) => handleQuickStatusUpdate(e, b, 'Checked Out')}
+                              className="px-2 py-1 text-[10px] font-bold text-white bg-slate-800 hover:bg-slate-900 rounded-lg transition cursor-pointer"
+                            >
+                              Check Out
+                            </button>
+                          )}
                           <button
+                            type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleOpenDetail(b, true);
+                              handleOpenDetail(b, { addRoommate: true });
+                            }}
+                            title="Add another client to this room"
+                            className="px-2 py-1 text-[10px] font-bold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg transition cursor-pointer"
+                          >
+                            + Client
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenDetail(b, { changeHotel: true });
                             }}
                             title="Change / Add Hotel on Same Card"
-                            className="px-2 py-1 text-[10px] font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition"
+                            className="px-2 py-1 text-[10px] font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition cursor-pointer"
                           >
                             + Hotel
                           </button>
                           <button
+                            type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleOpenDetail(b, false);
+                              handleOpenDetail(b);
                             }}
-                            className="p-1 text-slate-400 hover:text-teal-700 rounded-lg hover:bg-slate-100 transition"
+                            className="p-1 text-slate-400 hover:text-teal-700 rounded-lg hover:bg-slate-100 transition cursor-pointer"
                           >
                             <Eye className="w-4 h-4" />
                           </button>
@@ -836,11 +1267,15 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
           setDetailModalOpen(false);
           setSelectedBooking(null);
           setOpenChangeHotelDirectly(false);
+          setOpenAddRoommateDirectly(false);
+          setOpenQuickPaymentDirectly(false);
         }}
         booking={selectedBooking}
         hotels={hotels}
         clients={clients}
         initialOpenChangeHotel={openChangeHotelDirectly}
+        initialOpenAddRoommate={openAddRoommateDirectly}
+        initialOpenQuickPayment={openQuickPaymentDirectly}
         onUpdated={() => {
           fetchBookings(true);
           if (onRefreshData) onRefreshData();

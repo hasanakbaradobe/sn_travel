@@ -205,4 +205,127 @@ export function getBookingGuests(booking?: Partial<HotelBooking> | null): HotelB
   ];
 }
 
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+/**
+ * Formats an ISO YYYY-MM-DD date string into a clean, scannable format like "30 Nov" or "30 Nov 2026".
+ */
+export function formatHotelDateShort(dateStr: string | null | undefined, includeYear: boolean = false): string {
+  if (!dateStr) return '—';
+  const clean = String(dateStr).slice(0, 10);
+  const parts = clean.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return clean;
+  const [y, m, d] = parts;
+  const monthName = SHORT_MONTHS[m - 1] || '';
+  if (!monthName) return clean;
+  const dayStr = String(d).padStart(2, '0');
+  return includeYear ? `${dayStr} ${monthName} ${y}` : `${dayStr} ${monthName}`;
+}
+
+export function addDaysToHotelDate(dateStr: string, days: number): string {
+  if (!dateStr) return '';
+  const clean = String(dateStr).slice(0, 10);
+  const parts = clean.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return clean;
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  d.setDate(d.getDate() + days);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export type CheckoutCountdownTone =
+  | 'today'
+  | 'tomorrow'
+  | 'overdue'
+  | 'soon'
+  | 'active'
+  | 'upcoming'
+  | 'done'
+  | 'cancelled';
+
+export interface CheckoutCountdownInfo {
+  label: string;
+  shortLabel: string;
+  tone: CheckoutCountdownTone;
+  daysUntilCheckout: number;
+}
+
+/**
+ * Computes operator-friendly urgency & countdown telemetry for a hotel booking.
+ */
+export function getCheckoutCountdownInfo(
+  checkInDate: string,
+  checkOutDate: string,
+  todayStr: string,
+  status: string
+): CheckoutCountdownInfo {
+  if (status === 'Cancelled') {
+    return { label: 'Cancelled', shortLabel: 'Cancelled', tone: 'cancelled', daysUntilCheckout: 0 };
+  }
+  if (status === 'Checked Out') {
+    return { label: 'Checked Out', shortLabel: 'Checked Out', tone: 'done', daysUntilCheckout: 0 };
+  }
+
+  const cleanIn = String(checkInDate || '').slice(0, 10);
+  const cleanOut = String(checkOutDate || '').slice(0, 10);
+  const cleanToday = String(todayStr || '').slice(0, 10);
+
+  const daysUntilCheckout = calculateStayNights(cleanToday, cleanOut);
+  const isPastCheckout = cleanOut < cleanToday;
+
+  if (isPastCheckout) {
+    const overdueDays = calculateStayNights(cleanOut, cleanToday);
+    return {
+      label: `Overdue by ${overdueDays} ${overdueDays === 1 ? 'day' : 'days'}`,
+      shortLabel: `${overdueDays}d Overdue`,
+      tone: 'overdue',
+      daysUntilCheckout: -overdueDays,
+    };
+  }
+
+  if (cleanOut === cleanToday) {
+    return {
+      label: 'Checks Out Today',
+      shortLabel: 'Due Today',
+      tone: 'today',
+      daysUntilCheckout: 0,
+    };
+  }
+
+  if (daysUntilCheckout === 1) {
+    return {
+      label: 'Checks Out Tomorrow',
+      shortLabel: 'Tomorrow (1d)',
+      tone: 'tomorrow',
+      daysUntilCheckout: 1,
+    };
+  }
+
+  if (cleanIn > cleanToday) {
+    const daysUntilCheckIn = calculateStayNights(cleanToday, cleanIn);
+    return {
+      label: daysUntilCheckIn === 1 ? 'Arrives Tomorrow' : `Arrives in ${daysUntilCheckIn}d`,
+      shortLabel: `In ${daysUntilCheckIn}d`,
+      tone: 'upcoming',
+      daysUntilCheckout,
+    };
+  }
+
+  if (daysUntilCheckout <= 3) {
+    return {
+      label: `${daysUntilCheckout} days left`,
+      shortLabel: `${daysUntilCheckout}d left`,
+      tone: 'soon',
+      daysUntilCheckout,
+    };
+  }
+
+  return {
+    label: `${daysUntilCheckout} days remaining`,
+    shortLabel: `${daysUntilCheckout}d left`,
+    tone: 'active',
+    daysUntilCheckout,
+  };
+}
