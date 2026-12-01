@@ -1,4 +1,4 @@
-import { HotelBooking } from '../types';
+import { HotelBooking, HotelStaySegment, HotelBookingGuest } from '../types';
 
 export interface HotelPaymentStep {
   amount: number;
@@ -103,3 +103,106 @@ export function getBookingPriceString(booking?: Partial<HotelBooking> | null): s
   }
   return '';
 }
+
+export function calculateStayNights(checkIn: string, checkOut: string): number {
+  if (!checkIn || !checkOut) return 0;
+  const diff = new Date(checkOut).getTime() - new Date(checkIn).getTime();
+  const days = Math.round(diff / (1000 * 60 * 60 * 24));
+  return days >= 0 ? days : 0;
+}
+
+/**
+ * Returns normalized chronological hotel stay segments for a booking card.
+ * Always returns at least 1 segment representing the booking's stay.
+ */
+export function getBookingStaySegments(booking?: Partial<HotelBooking> | null): HotelStaySegment[] {
+  if (!booking) return [];
+  let raw: any[] = [];
+  if (booking.stay_segments) {
+    if (Array.isArray(booking.stay_segments)) {
+      raw = booking.stay_segments;
+    } else if (typeof booking.stay_segments === 'string') {
+      try {
+        const parsed = JSON.parse(booking.stay_segments);
+        if (Array.isArray(parsed)) raw = parsed;
+      } catch {
+        raw = [];
+      }
+    }
+  }
+
+  const valid = raw
+    .filter((s) => s && s.hotel_id && s.check_in_date && s.check_out_date)
+    .map((s, idx) => ({
+      id: s.id ? String(s.id) : `seg-${booking.id || 0}-${idx + 1}`,
+      hotel_id: Number(s.hotel_id),
+      hotel_name: s.hotel_name || booking.hotel_name || 'Hotel',
+      hotel_city: s.hotel_city ?? booking.hotel_city ?? null,
+      room_type_id: s.room_type_id ? Number(s.room_type_id) : null,
+      room_type_name: s.room_type_name || null,
+      check_in_date: String(s.check_in_date).slice(0, 10),
+      check_out_date: String(s.check_out_date).slice(0, 10),
+      price: s.price ? String(s.price).trim() : null,
+      note: s.note ? String(s.note).trim() : null,
+    }))
+    .sort((a, b) => {
+      const cmp = a.check_in_date.localeCompare(b.check_in_date);
+      return cmp !== 0 ? cmp : a.check_out_date.localeCompare(b.check_out_date);
+    });
+
+  if (valid.length > 0) return valid;
+
+  return [
+    {
+      id: `seg-${booking.id || 0}-1`,
+      hotel_id: Number(booking.hotel_id || 0),
+      hotel_name: booking.hotel_name || 'Hotel',
+      hotel_city: booking.hotel_city || null,
+      room_type_id: booking.room_type_id || null,
+      room_type_name: booking.room_type_name || null,
+      check_in_date: String(booking.check_in_date || '').slice(0, 10),
+      check_out_date: String(booking.check_out_date || '').slice(0, 10),
+      price: null,
+      note: null,
+    },
+  ];
+}
+
+export type SegmentTimingState = 'past' | 'current' | 'upcoming';
+
+export function getSegmentTimingState(
+  seg: HotelStaySegment,
+  todayStr: string,
+  isLastSegment: boolean
+): SegmentTimingState {
+  if (seg.check_out_date < todayStr || (!isLastSegment && seg.check_out_date === todayStr)) {
+    return 'past';
+  }
+  if (seg.check_in_date <= todayStr && seg.check_out_date >= todayStr) {
+    return 'current';
+  }
+  return 'upcoming';
+}
+
+/**
+ * Returns all clients (primary + additional room-sharing clients) assigned to a hotel booking room.
+ */
+export function getBookingGuests(booking?: Partial<HotelBooking> | null): HotelBookingGuest[] {
+  if (!booking) return [];
+  if (Array.isArray(booking.guests) && booking.guests.length > 0) {
+    return booking.guests;
+  }
+  if (!booking.client_id) return [];
+  return [
+    {
+      client_id: booking.client_id,
+      client_name: booking.client_name || 'Client',
+      client_code: booking.client_code || '',
+      passport_number: booking.passport_number || '',
+      client_photo_url: booking.client_photo_url || null,
+      is_primary: true,
+    },
+  ];
+}
+
+

@@ -269,10 +269,34 @@ export interface Hotel {
   created_at?: string;
 }
 
+export interface HotelStaySegment {
+  id: string;
+  hotel_id: number;
+  hotel_name?: string;
+  hotel_city?: string | null;
+  room_type_id?: number | null;
+  room_type_name?: string | null;
+  check_in_date: string; // YYYY-MM-DD
+  check_out_date: string; // YYYY-MM-DD
+  price?: string | null;
+  note?: string | null;
+}
+
+export interface HotelBookingGuest {
+  client_id: number;
+  client_name: string;
+  client_code: string;
+  passport_number: string;
+  client_photo_url?: string | null;
+  is_primary?: boolean;
+}
+
 export interface HotelBooking {
   id: number;
   booking_reference: string;
   client_id: number;
+  additional_client_ids?: number[] | null;
+  guests?: HotelBookingGuest[];
   hotel_id: number;
   room_type_id?: number | null;
   room_type_name?: string | null;
@@ -285,6 +309,7 @@ export interface HotelBooking {
   special_requests?: string | null;
   total_price?: number | null;
   price_details?: string | null;
+  stay_segments?: HotelStaySegment[] | null;
   currency?: string;
   checkout_task_id?: number | null;
   created_by_user_id?: number | null;

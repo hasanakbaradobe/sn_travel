@@ -276,6 +276,8 @@ async function ensureMySQLSchemaOnce(): Promise<void> {
             conn.query("ALTER TABLE invoice_settings ADD COLUMN signature_image_url LONGTEXT DEFAULT NULL").catch(() => {}),
             conn.query("ALTER TABLE invoice_settings ADD COLUMN signature_style VARCHAR(20) DEFAULT 'script'").catch(() => {}),
             conn.query("ALTER TABLE hotel_bookings ADD COLUMN price_details VARCHAR(500) DEFAULT NULL").catch(() => {}),
+            conn.query("ALTER TABLE hotel_bookings ADD COLUMN stay_segments LONGTEXT DEFAULT NULL").catch(() => {}),
+            conn.query("ALTER TABLE hotel_bookings ADD COLUMN additional_client_ids LONGTEXT DEFAULT NULL").catch(() => {}),
           ]);
 
           if (invSetRows && invSetRows[0] && Number(invSetRows[0].cnt) === 0) {
@@ -388,7 +390,7 @@ async function ensureMySQLSchemaOnce(): Promise<void> {
         // Persist one-time migration marker so future restarts skip all DDL/INFORMATION_SCHEMA queries
         await conn
           .query(
-            "INSERT INTO settings (setting_key, setting_value) VALUES ('schema_migrations_v2', '1') ON DUPLICATE KEY UPDATE setting_value = '1'"
+            "INSERT INTO settings (setting_key, setting_value) VALUES ('schema_migrations_v3', '1') ON DUPLICATE KEY UPDATE setting_value = '1'"
           )
           .catch(() => {});
         schemaInitialized = true;
@@ -649,10 +651,24 @@ interface HotelRoom {
   updated_at: string;
 }
 
+interface HotelStaySegment {
+  id: string;
+  hotel_id: number;
+  hotel_name?: string;
+  hotel_city?: string | null;
+  room_type_id?: number | null;
+  room_type_name?: string | null;
+  check_in_date: string;
+  check_out_date: string;
+  price?: string | null;
+  note?: string | null;
+}
+
 interface HotelBooking {
   id: number;
   booking_reference: string;
   client_id: number;
+  additional_client_ids?: number[] | string | null;
   hotel_id: number;
   room_type_id?: number | null;
   room_type_name?: string | null;
@@ -665,6 +681,7 @@ interface HotelBooking {
   special_requests?: string | null;
   total_price?: number | null;
   price_details?: string | null;
+  stay_segments?: HotelStaySegment[] | string | null;
   currency?: string;
   checkout_task_id?: number | null;
   created_by_user_id?: number | null;
@@ -4482,6 +4499,141 @@ export const dbService = {
   // --------------------------------------------------------------------------
   // Hotel Bookings & Customer Assignments
   // --------------------------------------------------------------------------
+  resolveStaySegmentsForBooking(b: HotelBooking): HotelStaySegment[] {
+    const hotelById = new Map<number, Hotel>();
+    for (const h of store.hotels || []) hotelById.set(h.id, h);
+    const roomById = new Map<number, HotelRoom>();
+    for (const r of store.hotel_rooms || []) roomById.set(r.id, r);
+
+    let rawList: any[] = [];
+    if (b.stay_segments) {
+      if (Array.isArray(b.stay_segments)) {
+        rawList = b.stay_segments;
+      } else if (typeof b.stay_segments === 'string' && b.stay_segments.trim()) {
+        try {
+          const parsed = JSON.parse(b.stay_segments);
+          if (Array.isArray(parsed)) rawList = parsed;
+        } catch {
+          rawList = [];
+        }
+      }
+    }
+
+    const normalized = rawList
+      .filter(s => s && s.hotel_id && s.check_in_date && s.check_out_date)
+      .map((s, idx) => {
+        const hid = Number(s.hotel_id);
+        const h = hotelById.get(hid);
+        const rid = s.room_type_id ? Number(s.room_type_id) : null;
+        const r = rid ? roomById.get(rid) : null;
+        const inDate = String(s.check_in_date).slice(0, 10);
+        const outDate = String(s.check_out_date).slice(0, 10);
+        return {
+          id: s.id ? String(s.id) : `seg-${b.id || 0}-${idx + 1}`,
+          hotel_id: hid,
+          hotel_name: h?.name || s.hotel_name || 'Unknown Hotel',
+          hotel_city: h?.city ?? s.hotel_city ?? null,
+          room_type_id: rid,
+          room_type_name: s.room_type_name || r?.name || null,
+          check_in_date: inDate,
+          check_out_date: outDate >= inDate ? outDate : inDate,
+          price: s.price ? String(s.price).trim() : null,
+          note: s.note ? String(s.note).trim() : null,
+        };
+      })
+      .sort((a, bSeg) => {
+        const cmp = a.check_in_date.localeCompare(bSeg.check_in_date);
+        return cmp !== 0 ? cmp : a.check_out_date.localeCompare(bSeg.check_out_date);
+      });
+
+    if (normalized.length > 0) {
+      return normalized;
+    }
+
+    const h = hotelById.get(b.hotel_id);
+    const r = b.room_type_id ? roomById.get(b.room_type_id) : null;
+    return [
+      {
+        id: `seg-${b.id || 0}-1`,
+        hotel_id: b.hotel_id,
+        hotel_name: h?.name || 'Unknown Hotel',
+        hotel_city: h?.city || null,
+        room_type_id: b.room_type_id || null,
+        room_type_name: b.room_type_name || r?.name || null,
+        check_in_date: String(b.check_in_date || '').slice(0, 10),
+        check_out_date: String(b.check_out_date || '').slice(0, 10),
+        price: null,
+        note: null,
+      },
+    ];
+  },
+
+  resolveAdditionalClientIds(b: { client_id: number; additional_client_ids?: number[] | string | null }): number[] {
+    let raw: any[] = [];
+    if (b.additional_client_ids) {
+      if (Array.isArray(b.additional_client_ids)) {
+        raw = b.additional_client_ids;
+      } else if (typeof b.additional_client_ids === 'string' && b.additional_client_ids.trim()) {
+        try {
+          const parsed = JSON.parse(b.additional_client_ids);
+          if (Array.isArray(parsed)) raw = parsed;
+        } catch {
+          raw = [];
+        }
+      }
+    }
+    const seen = new Set<number>([Number(b.client_id)]);
+    const validIds: number[] = [];
+    for (const item of raw) {
+      const cid = Number(item);
+      if (!isNaN(cid) && cid > 0 && !seen.has(cid)) {
+        seen.add(cid);
+        validIds.push(cid);
+      }
+    }
+    return validIds;
+  },
+
+  resolveGuestsForBooking(
+    b: { client_id: number; additional_client_ids?: number[] | string | null },
+    clientById: Map<number, Client>
+  ) {
+    const primaryClient = clientById.get(b.client_id);
+    const guests: Array<{
+      client_id: number;
+      client_name: string;
+      client_code: string;
+      passport_number: string;
+      client_photo_url: string | null;
+      is_primary: boolean;
+    }> = [
+      {
+        client_id: b.client_id,
+        client_name: primaryClient?.full_name || 'Unknown Client',
+        client_code: primaryClient?.client_id || '',
+        passport_number: primaryClient?.passport_number || '',
+        client_photo_url: primaryClient?.photo_url || null,
+        is_primary: true,
+      },
+    ];
+
+    const extraIds = this.resolveAdditionalClientIds(b);
+    for (const cid of extraIds) {
+      const c = clientById.get(cid);
+      if (c) {
+        guests.push({
+          client_id: c.id,
+          client_name: c.full_name,
+          client_code: c.client_id || '',
+          passport_number: c.passport_number || '',
+          client_photo_url: c.photo_url || null,
+          is_primary: false,
+        });
+      }
+    }
+    return guests;
+  },
+
   getHotelBookings(filters?: { clientId?: number; hotelId?: number; status?: string; search?: string }) {
     if (!store.hotel_bookings) store.hotel_bookings = [];
     let list = [...store.hotel_bookings];
@@ -4496,10 +4648,16 @@ export const dbService = {
     for (const u of store.users) userById.set(u.id, u);
 
     if (filters?.clientId) {
-      list = list.filter(b => b.client_id === filters.clientId);
+      list = list.filter(
+        b => b.client_id === filters.clientId || this.resolveAdditionalClientIds(b).includes(filters.clientId!)
+      );
     }
     if (filters?.hotelId) {
-      list = list.filter(b => b.hotel_id === filters.hotelId);
+      list = list.filter(b => {
+        if (b.hotel_id === filters.hotelId) return true;
+        const segs = this.resolveStaySegmentsForBooking(b);
+        return segs.some(s => s.hotel_id === filters.hotelId);
+      });
     }
     if (filters?.status && filters.status !== 'all') {
       list = list.filter(b => b.status === filters.status);
@@ -4507,13 +4665,28 @@ export const dbService = {
     if (filters?.search) {
       const q = filters.search.toLowerCase().trim();
       list = list.filter(b => {
-        const client = clientById.get(b.client_id);
+        const guests = this.resolveGuestsForBooking(b, clientById);
+        const matchesGuest = guests.some(
+          g =>
+            g.client_name.toLowerCase().includes(q) ||
+            g.passport_number.toLowerCase().includes(q) ||
+            g.client_code.toLowerCase().includes(q)
+        );
         const hotel = hotelById.get(b.hotel_id);
+        const segs = this.resolveStaySegmentsForBooking(b);
+        const matchesSegment = segs.some(
+          s =>
+            (s.hotel_name && s.hotel_name.toLowerCase().includes(q)) ||
+            (s.hotel_city && s.hotel_city.toLowerCase().includes(q)) ||
+            (s.room_type_name && s.room_type_name.toLowerCase().includes(q)) ||
+            (s.note && s.note.toLowerCase().includes(q))
+        );
         return (
+          matchesGuest ||
+          matchesSegment ||
           b.booking_reference.toLowerCase().includes(q) ||
           (b.room_type_name && b.room_type_name.toLowerCase().includes(q)) ||
           (b.comment && b.comment.toLowerCase().includes(q)) ||
-          (client && (client.full_name.toLowerCase().includes(q) || client.passport_number.toLowerCase().includes(q) || client.client_id.toLowerCase().includes(q))) ||
           (hotel && (hotel.name.toLowerCase().includes(q) || (hotel.city && hotel.city.toLowerCase().includes(q))))
         );
       });
@@ -4521,17 +4694,31 @@ export const dbService = {
 
     return list.map(b => {
       const client = clientById.get(b.client_id);
-      const hotel = hotelById.get(b.hotel_id);
+      const guests = this.resolveGuestsForBooking(b, clientById);
+      const extraClientIds = guests.filter(g => !g.is_primary).map(g => g.client_id);
+      const segs = this.resolveStaySegmentsForBooking(b);
+      const latestSeg = segs[segs.length - 1];
+      const primaryHotelId = latestSeg ? latestSeg.hotel_id : b.hotel_id;
+      const hotel = hotelById.get(primaryHotelId) || hotelById.get(b.hotel_id);
       const user = b.created_by_user_id ? userById.get(b.created_by_user_id) : null;
 
       return {
         ...b,
+        additional_client_ids: extraClientIds,
+        guests,
+        guest_count: Math.max(b.guest_count || 1, guests.length),
+        hotel_id: primaryHotelId,
+        room_type_id: latestSeg ? latestSeg.room_type_id : b.room_type_id,
+        room_type_name: latestSeg ? latestSeg.room_type_name : b.room_type_name,
+        check_in_date: segs[0]?.check_in_date || b.check_in_date,
+        check_out_date: latestSeg?.check_out_date || b.check_out_date,
+        stay_segments: segs,
         client_name: client?.full_name || 'Unknown Client',
         client_code: client?.client_id || '',
         passport_number: client?.passport_number || '',
         client_photo_url: client?.photo_url || null,
-        hotel_name: hotel?.name || 'Unknown Hotel',
-        hotel_city: hotel?.city || null,
+        hotel_name: hotel?.name || latestSeg?.hotel_name || 'Unknown Hotel',
+        hotel_city: hotel?.city || latestSeg?.hotel_city || null,
         hotel_address: hotel?.address || null,
         hotel_star_rating: hotel?.star_rating || 4,
         created_by_user_name: user?.name || null,
@@ -4543,17 +4730,33 @@ export const dbService = {
     if (!store.hotel_bookings) return null;
     const b = store.hotel_bookings.find(item => item.id === id);
     if (!b) return null;
-    const client = store.clients.find(c => c.id === b.client_id);
-    const hotel = (store.hotels || []).find(h => h.id === b.hotel_id);
+    const clientById = new Map<number, Client>();
+    for (const c of store.clients) clientById.set(c.id, c);
+    const client = clientById.get(b.client_id);
+    const guests = this.resolveGuestsForBooking(b, clientById);
+    const extraClientIds = guests.filter(g => !g.is_primary).map(g => g.client_id);
+    const segs = this.resolveStaySegmentsForBooking(b);
+    const latestSeg = segs[segs.length - 1];
+    const primaryHotelId = latestSeg ? latestSeg.hotel_id : b.hotel_id;
+    const hotel = (store.hotels || []).find(h => h.id === primaryHotelId) || (store.hotels || []).find(h => h.id === b.hotel_id);
     const user = b.created_by_user_id ? store.users.find(u => u.id === b.created_by_user_id) : null;
     return {
       ...b,
+      additional_client_ids: extraClientIds,
+      guests,
+      guest_count: Math.max(b.guest_count || 1, guests.length),
+      hotel_id: primaryHotelId,
+      room_type_id: latestSeg ? latestSeg.room_type_id : b.room_type_id,
+      room_type_name: latestSeg ? latestSeg.room_type_name : b.room_type_name,
+      check_in_date: segs[0]?.check_in_date || b.check_in_date,
+      check_out_date: latestSeg?.check_out_date || b.check_out_date,
+      stay_segments: segs,
       client_name: client?.full_name || 'Unknown Client',
       client_code: client?.client_id || '',
       passport_number: client?.passport_number || '',
       client_photo_url: client?.photo_url || null,
-      hotel_name: hotel?.name || 'Unknown Hotel',
-      hotel_city: hotel?.city || null,
+      hotel_name: hotel?.name || latestSeg?.hotel_name || 'Unknown Hotel',
+      hotel_city: hotel?.city || latestSeg?.hotel_city || null,
       hotel_address: hotel?.address || null,
       hotel_star_rating: hotel?.star_rating || 4,
       created_by_user_name: user?.name || null,
@@ -4562,6 +4765,7 @@ export const dbService = {
 
   async createHotelBooking(data: {
     client_id: number;
+    additional_client_ids?: number[] | null;
     hotel_id: number;
     room_type_id?: number | null;
     room_type_name?: string | null;
@@ -4574,6 +4778,7 @@ export const dbService = {
     special_requests?: string | null;
     total_price?: number | string | null;
     price_details?: string | null;
+    stay_segments?: any[] | null;
     currency?: string;
   }, userId = 1) {
     if (!store.hotel_bookings) store.hotel_bookings = [];
@@ -4583,6 +4788,18 @@ export const dbService = {
 
     const hotel = (store.hotels || []).find(h => h.id === data.hotel_id);
     if (!hotel) throw new Error('Hotel not found');
+
+    const clientById = new Map<number, Client>();
+    for (const c of store.clients) clientById.set(c.id, c);
+
+    const extraClientIds = this.resolveAdditionalClientIds({
+      client_id: data.client_id,
+      additional_client_ids: data.additional_client_ids,
+    }).filter(cid => clientById.has(cid));
+    const additionalClientsJson = extraClientIds.length > 0 ? JSON.stringify(extraClientIds) : null;
+    const allRoomClients = [client, ...extraClientIds.map(cid => clientById.get(cid)!).filter(Boolean)];
+    const allGuestNamesStr = allRoomClients.map(c => c.full_name).join(', ');
+    const allGuestsDetailStr = allRoomClients.map(c => `${c.full_name} (${c.passport_number})`).join(', ');
 
     // Resolve room type name if room_type_id is provided
     let roomName = data.room_type_name || null;
@@ -4596,6 +4813,44 @@ export const dbService = {
     const id = nextEntityId('hotel_bookings', store.hotel_bookings);
     const refNum = `HB-${String(id).padStart(6, '0')}`;
     const now = new Date().toISOString();
+
+    // Build normalized stay segments
+    let rawSegmentsInput = Array.isArray(data.stay_segments) && data.stay_segments.length > 0
+      ? data.stay_segments
+      : [
+          {
+            id: `seg-${id}-1`,
+            hotel_id: data.hotel_id,
+            room_type_id: data.room_type_id || null,
+            room_type_name: roomName,
+            check_in_date: data.check_in_date,
+            check_out_date: data.check_out_date,
+            price: null,
+            note: null,
+          },
+        ];
+
+    const tempBookingForNorm: HotelBooking = {
+      id,
+      booking_reference: refNum,
+      client_id: data.client_id,
+      additional_client_ids: additionalClientsJson,
+      hotel_id: data.hotel_id,
+      room_type_id: data.room_type_id || null,
+      room_type_name: roomName,
+      check_in_date: data.check_in_date,
+      check_out_date: data.check_out_date,
+      guest_count: Math.max(data.guest_count || 1, allRoomClients.length),
+      room_count: data.room_count || 1,
+      status: data.status || 'Confirmed',
+      stay_segments: rawSegmentsInput,
+      created_at: now,
+      updated_at: now,
+    };
+    const resolvedSegments = this.resolveStaySegmentsForBooking(tempBookingForNorm);
+    const firstSeg = resolvedSegments[0];
+    const lastSeg = resolvedSegments[resolvedSegments.length - 1];
+    const finalHotel = (store.hotels || []).find(h => h.id === lastSeg.hotel_id) || hotel;
 
     // Parse price expression (supports e.g. "200 + 100 + 50")
     const parsePriceFields = (rawTotal: any, rawDetails: any): { total_price: number | null; price_details: string | null } => {
@@ -4625,10 +4880,18 @@ export const dbService = {
 
     const resolvedPrice = parsePriceFields(data.total_price, data.price_details);
 
-    // AUTOMATIC TASK CREATION: Create a task for staff on the check-out date!
+    // AUTOMATIC TASK CREATION: Create a task for staff on the final check-out date!
     const checkoutTaskId = nextEntityId('tasks', store.tasks);
-    const taskTitle = `Hotel Check-Out: ${client.full_name} (${hotel.name})`;
-    const taskDesc = `Scheduled checkout at ${hotel.name}${roomName ? ` [${roomName}]` : ''}.\nCheck-in: ${data.check_in_date} → Check-out: ${data.check_out_date}.\nClient: ${client.full_name} (${client.passport_number}).${data.comment ? `\nComment/Notes: ${data.comment}` : ''}`;
+    const taskTitle = resolvedSegments.length > 1
+      ? `Hotel Check-Out: ${allGuestNamesStr} (${finalHotel.name} • ${resolvedSegments.length} Hotels)`
+      : `Hotel Check-Out: ${allGuestNamesStr} (${finalHotel.name})`;
+    const itinerarySummary = resolvedSegments.length > 1
+      ? `\nMulti-Hotel Stay Itinerary (${resolvedSegments.length} Hotels):\n` +
+        resolvedSegments
+          .map((s, idx) => `  #${idx + 1} ${s.hotel_name}${s.room_type_name ? ` [${s.room_type_name}]` : ''}: ${s.check_in_date} → ${s.check_out_date}${s.note ? ` (${s.note})` : ''}`)
+          .join('\n')
+      : '';
+    const taskDesc = `Scheduled checkout at ${finalHotel.name}${lastSeg.room_type_name ? ` [${lastSeg.room_type_name}]` : ''}.\nCheck-in: ${firstSeg.check_in_date} → Final Check-out: ${lastSeg.check_out_date}.${itinerarySummary}\nRoom Guests (${allRoomClients.length}): ${allGuestsDetailStr}.${data.comment ? `\nComment/Notes: ${data.comment}` : ''}`;
 
     const validAssignedUserId =
       userId && store.users.some(u => u.id === userId) ? userId : null;
@@ -4640,7 +4903,7 @@ export const dbService = {
       client_id: client.id,
       application_id: null,
       assigned_user_id: validAssignedUserId,
-      due_date: data.check_out_date,
+      due_date: lastSeg.check_out_date,
       priority: 'High',
       status: 'Pending',
       is_delivery_task: 0,
@@ -4650,22 +4913,26 @@ export const dbService = {
     };
     store.tasks.push(checkoutTask);
 
+    const staySegmentsJson = JSON.stringify(resolvedSegments);
+
     const booking: HotelBooking = {
       id,
       booking_reference: refNum,
       client_id: data.client_id,
-      hotel_id: data.hotel_id,
-      room_type_id: data.room_type_id || null,
-      room_type_name: roomName,
-      check_in_date: data.check_in_date,
-      check_out_date: data.check_out_date,
-      guest_count: data.guest_count || 1,
+      additional_client_ids: additionalClientsJson,
+      hotel_id: lastSeg.hotel_id,
+      room_type_id: lastSeg.room_type_id || null,
+      room_type_name: lastSeg.room_type_name || null,
+      check_in_date: firstSeg.check_in_date,
+      check_out_date: lastSeg.check_out_date,
+      guest_count: Math.max(data.guest_count || 1, allRoomClients.length),
       room_count: data.room_count || 1,
       status: data.status || 'Confirmed',
       comment: data.comment ? data.comment.trim() : null,
       special_requests: data.special_requests ? data.special_requests.trim() : null,
       total_price: resolvedPrice.total_price,
       price_details: resolvedPrice.price_details,
+      stay_segments: staySegmentsJson,
       currency: data.currency ? data.currency.trim().toUpperCase() : 'MYR',
       checkout_task_id: checkoutTaskId,
       created_by_user_id: validAssignedUserId,
@@ -4674,7 +4941,7 @@ export const dbService = {
     };
 
     store.hotel_bookings.push(booking);
-    saveStore(store);
+    saveStore(store, true);
 
     runMySQLWrite(async (activePool) => {
       await ensureClientAndAppInMySQL(activePool, client.id, null);
@@ -4682,21 +4949,24 @@ export const dbService = {
         `INSERT INTO tasks (id, title, description, client_id, application_id, assigned_user_id, due_date, priority, status, is_delivery_task, created_at, updated_at)
          VALUES (?, ?, ?, ?, NULL, ?, ?, 'High', 'Pending', 0, NOW(), NOW())
          ON DUPLICATE KEY UPDATE title = VALUES(title), due_date = VALUES(due_date), updated_at = NOW()`,
-        [checkoutTaskId, taskTitle, taskDesc, client.id, validAssignedUserId, data.check_out_date]
+        [checkoutTaskId, taskTitle, taskDesc, client.id, validAssignedUserId, booking.check_out_date]
       );
 
-      try {
+      const insertFullBooking = async () => {
         await activePool.query(
-          `INSERT INTO hotel_bookings (id, booking_reference, client_id, hotel_id, room_type_id, room_type_name, check_in_date, check_out_date, guest_count, room_count, status, comment, special_requests, total_price, price_details, currency, checkout_task_id, created_by_user_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
+          `INSERT INTO hotel_bookings (id, booking_reference, client_id, additional_client_ids, hotel_id, room_type_id, room_type_name, check_in_date, check_out_date, guest_count, room_count, status, comment, special_requests, total_price, price_details, stay_segments, currency, checkout_task_id, created_by_user_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
            ON DUPLICATE KEY UPDATE
              booking_reference = VALUES(booking_reference), status = VALUES(status),
+             additional_client_ids = VALUES(additional_client_ids),
              total_price = VALUES(total_price), price_details = VALUES(price_details),
+             stay_segments = VALUES(stay_segments),
              check_in_date = VALUES(check_in_date), check_out_date = VALUES(check_out_date), updated_at = NOW()`,
           [
             booking.id,
             booking.booking_reference,
             booking.client_id,
+            additionalClientsJson,
             booking.hotel_id,
             booking.room_type_id,
             booking.room_type_name,
@@ -4709,39 +4979,54 @@ export const dbService = {
             booking.special_requests,
             booking.total_price,
             booking.price_details,
+            staySegmentsJson,
             booking.currency,
             booking.checkout_task_id,
             booking.created_by_user_id,
           ]
         );
+      };
+
+      try {
+        await insertFullBooking();
       } catch {
-        await activePool.query(
-          `INSERT INTO hotel_bookings (id, booking_reference, client_id, hotel_id, room_type_id, room_type_name, check_in_date, check_out_date, guest_count, room_count, status, comment, special_requests, total_price, currency, checkout_task_id, created_by_user_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
-           ON DUPLICATE KEY UPDATE
-             booking_reference = VALUES(booking_reference), status = VALUES(status),
-             total_price = VALUES(total_price),
-             check_in_date = VALUES(check_in_date), check_out_date = VALUES(check_out_date), updated_at = NOW()`,
-          [
-            booking.id,
-            booking.booking_reference,
-            booking.client_id,
-            booking.hotel_id,
-            booking.room_type_id,
-            booking.room_type_name,
-            booking.check_in_date,
-            booking.check_out_date,
-            booking.guest_count,
-            booking.room_count,
-            booking.status,
-            booking.comment,
-            booking.special_requests,
-            booking.total_price,
-            booking.currency,
-            booking.checkout_task_id,
-            booking.created_by_user_id,
-          ]
-        );
+        // Self-heal missing columns on MySQL table and retry full insert
+        await Promise.allSettled([
+          activePool.query("ALTER TABLE hotel_bookings ADD COLUMN price_details VARCHAR(500) DEFAULT NULL").catch(() => {}),
+          activePool.query("ALTER TABLE hotel_bookings ADD COLUMN stay_segments LONGTEXT DEFAULT NULL").catch(() => {}),
+          activePool.query("ALTER TABLE hotel_bookings ADD COLUMN additional_client_ids LONGTEXT DEFAULT NULL").catch(() => {}),
+        ]);
+        try {
+          await insertFullBooking();
+        } catch {
+          await activePool.query(
+            `INSERT INTO hotel_bookings (id, booking_reference, client_id, hotel_id, room_type_id, room_type_name, check_in_date, check_out_date, guest_count, room_count, status, comment, special_requests, total_price, currency, checkout_task_id, created_by_user_id, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
+             ON DUPLICATE KEY UPDATE
+               booking_reference = VALUES(booking_reference), status = VALUES(status),
+               total_price = VALUES(total_price),
+               check_in_date = VALUES(check_in_date), check_out_date = VALUES(check_out_date), updated_at = NOW()`,
+            [
+              booking.id,
+              booking.booking_reference,
+              booking.client_id,
+              booking.hotel_id,
+              booking.room_type_id,
+              booking.room_type_name,
+              booking.check_in_date,
+              booking.check_out_date,
+              booking.guest_count,
+              booking.room_count,
+              booking.status,
+              booking.comment,
+              booking.special_requests,
+              booking.total_price,
+              booking.currency,
+              booking.checkout_task_id,
+              booking.created_by_user_id,
+            ]
+          );
+        }
       }
     });
 
@@ -4750,29 +5035,95 @@ export const dbService = {
       'CREATE_HOTEL_BOOKING',
       'HOTEL',
       id,
-      `Assigned hotel "${hotel.name}" to client ${client.full_name} (${data.check_in_date} to ${data.check_out_date}). Check-out task created on ${data.check_out_date}.`
+      `Assigned hotel "${finalHotel.name}" to ${allGuestNamesStr} (${booking.check_in_date} to ${booking.check_out_date}). Check-out task created on ${booking.check_out_date}.`
     );
 
     return this.getHotelBookingById(id);
   },
 
-  async updateHotelBooking(id: number, data: Partial<HotelBooking> & { total_price?: number | string | null; price_details?: string | null }, userId = 1) {
+  async updateHotelBooking(id: number, data: Partial<HotelBooking> & { total_price?: number | string | null; price_details?: string | null; stay_segments?: any[] | string | null; additional_client_ids?: number[] | string | null }, userId = 1) {
     if (!store.hotel_bookings) return null;
     const booking = store.hotel_bookings.find(b => b.id === id);
     if (!booking) return null;
 
     const oldCheckoutDate = booking.check_out_date;
+    // Capture previous stay segment before overwriting booking.hotel_id so legacy single-stay bookings
+    // keep their first hotel if hotel_id was changed without passing stay_segments
+    const previousResolvedSegments = this.resolveStaySegmentsForBooking(booking);
 
-    if (data.hotel_id !== undefined) booking.hotel_id = data.hotel_id;
-    if (data.room_type_id !== undefined) booking.room_type_id = data.room_type_id;
+    if (data.client_id !== undefined && Number(data.client_id) > 0) {
+      booking.client_id = Number(data.client_id);
+    }
+    if (data.additional_client_ids !== undefined) {
+      const clientById = new Map<number, Client>();
+      for (const c of store.clients) clientById.set(c.id, c);
+      const extraIds = this.resolveAdditionalClientIds({
+        client_id: booking.client_id,
+        additional_client_ids: data.additional_client_ids,
+      }).filter(cid => clientById.has(cid));
+      booking.additional_client_ids = extraIds.length > 0 ? JSON.stringify(extraIds) : null;
+      booking.guest_count = Math.max(booking.guest_count || 1, 1 + extraIds.length);
+    }
+
+    if (data.hotel_id !== undefined) booking.hotel_id = Number(data.hotel_id);
+    if (data.room_type_id !== undefined) booking.room_type_id = data.room_type_id ? Number(data.room_type_id) : null;
     if (data.room_type_name !== undefined) booking.room_type_name = data.room_type_name;
     if (data.check_in_date !== undefined) booking.check_in_date = data.check_in_date;
     if (data.check_out_date !== undefined) booking.check_out_date = data.check_out_date;
-    if (data.guest_count !== undefined) booking.guest_count = Number(data.guest_count);
+    if (data.guest_count !== undefined) {
+      const extraIds = this.resolveAdditionalClientIds(booking);
+      booking.guest_count = Math.max(Number(data.guest_count), 1 + extraIds.length);
+    }
     if (data.room_count !== undefined) booking.room_count = Number(data.room_count);
     if (data.status !== undefined) booking.status = data.status;
     if (data.comment !== undefined) booking.comment = data.comment ? data.comment.trim() : null;
     if (data.special_requests !== undefined) booking.special_requests = data.special_requests ? data.special_requests.trim() : null;
+
+    if (data.stay_segments !== undefined) {
+      booking.stay_segments = data.stay_segments;
+      const segs = this.resolveStaySegmentsForBooking(booking);
+      if (segs.length > 0) {
+        const firstSeg = segs[0];
+        const lastSeg = segs[segs.length - 1];
+        booking.check_in_date = firstSeg.check_in_date;
+        booking.check_out_date = lastSeg.check_out_date;
+        booking.hotel_id = lastSeg.hotel_id;
+        booking.room_type_id = lastSeg.room_type_id || null;
+        booking.room_type_name = lastSeg.room_type_name || null;
+        booking.stay_segments = JSON.stringify(segs);
+      }
+    } else {
+      // Keep single-segment bookings in sync when top-level dates or hotel change,
+      // while never wiping out an existing multi-hotel stay history!
+      if (previousResolvedSegments.length <= 1) {
+        const singleSeg: HotelStaySegment = {
+          ...(previousResolvedSegments[0] || { id: `seg-${booking.id}-1` }),
+          hotel_id: booking.hotel_id,
+          room_type_id: booking.room_type_id || null,
+          room_type_name: booking.room_type_name || null,
+          check_in_date: booking.check_in_date,
+          check_out_date: booking.check_out_date,
+        };
+        booking.stay_segments = JSON.stringify(this.resolveStaySegmentsForBooking({ ...booking, stay_segments: [singleSeg] }));
+      } else {
+        // Multi-hotel history exists; preserve all segments and only adjust first/last dates if edited in general Edit form
+        const updatedSegs = [...previousResolvedSegments];
+        if (data.check_in_date !== undefined) {
+          updatedSegs[0] = { ...updatedSegs[0], check_in_date: data.check_in_date };
+        }
+        if (data.check_out_date !== undefined) {
+          updatedSegs[updatedSegs.length - 1] = {
+            ...updatedSegs[updatedSegs.length - 1],
+            check_out_date: data.check_out_date,
+          };
+        }
+        const reResolved = this.resolveStaySegmentsForBooking({ ...booking, stay_segments: updatedSegs });
+        booking.check_in_date = reResolved[0].check_in_date;
+        booking.check_out_date = reResolved[reResolved.length - 1].check_out_date;
+        booking.hotel_id = reResolved[reResolved.length - 1].hotel_id;
+        booking.stay_segments = JSON.stringify(reResolved);
+      }
+    }
 
     if (data.price_details !== undefined || data.total_price !== undefined) {
       const exprSource = data.price_details !== undefined && data.price_details !== null
@@ -4802,6 +5153,14 @@ export const dbService = {
 
     booking.updated_at = new Date().toISOString();
 
+    const currentSegments = this.resolveStaySegmentsForBooking(booking);
+    const staySegmentsJson = JSON.stringify(currentSegments);
+    booking.stay_segments = staySegmentsJson;
+
+    const currentExtraIds = this.resolveAdditionalClientIds(booking);
+    const additionalClientsJson = currentExtraIds.length > 0 ? JSON.stringify(currentExtraIds) : null;
+    booking.additional_client_ids = additionalClientsJson;
+
     // Sync linked checkout task status, dates, and description with booking updates
     let syncedTaskUpdate: { id: number; title: string; description: string | null; due_date: string; status: Task['status']; completed_at: string | null } | null = null;
     let cancelledTaskIdToDelete: number | null = null;
@@ -4815,14 +5174,26 @@ export const dbService = {
           store.tasks.splice(taskIdx, 1);
           booking.checkout_task_id = null;
         } else {
-          const client = store.clients.find(c => c.id === booking.client_id);
+          const clientById = new Map<number, Client>();
+          for (const c of store.clients) clientById.set(c.id, c);
+          const guests = this.resolveGuestsForBooking(booking, clientById);
+          const allGuestNamesStr = guests.map(g => g.client_name).join(', ');
+          const allGuestsDetailStr = guests.map(g => `${g.client_name} (${g.passport_number})`).join(', ');
           const hotel = (store.hotels || []).find(h => h.id === booking.hotel_id);
-          if (client && hotel) {
-            task.title = `Hotel Check-Out: ${client.full_name} (${hotel.name})`;
-            task.description = `Scheduled checkout at ${hotel.name}${booking.room_type_name ? ` [${booking.room_type_name}]` : ''}.\nCheck-in: ${booking.check_in_date} → Check-out: ${booking.check_out_date}.\nClient: ${client.full_name} (${client.passport_number}).${booking.comment ? `\nComment/Notes: ${booking.comment}` : ''}`;
+          if (hotel) {
+            task.title = currentSegments.length > 1
+              ? `Hotel Check-Out: ${allGuestNamesStr} (${hotel.name} • ${currentSegments.length} Hotels)`
+              : `Hotel Check-Out: ${allGuestNamesStr} (${hotel.name})`;
+            const itinerarySummary = currentSegments.length > 1
+              ? `\nMulti-Hotel Stay Itinerary (${currentSegments.length} Hotels):\n` +
+                currentSegments
+                  .map((s, idx) => `  #${idx + 1} ${s.hotel_name}${s.room_type_name ? ` [${s.room_type_name}]` : ''}: ${s.check_in_date} → ${s.check_out_date}${s.note ? ` (${s.note})` : ''}`)
+                  .join('\n')
+              : '';
+            task.description = `Scheduled checkout at ${hotel.name}${booking.room_type_name ? ` [${booking.room_type_name}]` : ''}.\nCheck-in: ${booking.check_in_date} → Final Check-out: ${booking.check_out_date}.${itinerarySummary}\nRoom Guests (${guests.length}): ${allGuestsDetailStr}.${booking.comment ? `\nComment/Notes: ${booking.comment}` : ''}`;
           }
-          if (data.check_out_date && data.check_out_date !== oldCheckoutDate) {
-            task.due_date = data.check_out_date;
+          if (booking.check_out_date && booking.check_out_date !== oldCheckoutDate) {
+            task.due_date = booking.check_out_date;
           }
           if (booking.status === 'Checked Out' && task.status !== 'Completed') {
             task.status = 'Completed';
@@ -4844,19 +5215,33 @@ export const dbService = {
       }
     }
 
-    saveStore(store);
+    saveStore(store, true);
 
     runMySQLWrite(async (activePool) => {
+      const updateFullBooking = async () => {
+        await activePool.query(
+          `UPDATE hotel_bookings SET client_id = ?, additional_client_ids = ?, hotel_id = ?, room_type_id = ?, room_type_name = ?, check_in_date = ?, check_out_date = ?, guest_count = ?, room_count = ?, status = ?, comment = ?, special_requests = ?, total_price = ?, price_details = ?, stay_segments = ?, currency = ?, checkout_task_id = ?, updated_at = NOW() WHERE id = ?`,
+          [booking.client_id, additionalClientsJson, booking.hotel_id, booking.room_type_id, booking.room_type_name, booking.check_in_date, booking.check_out_date, booking.guest_count, booking.room_count, booking.status, booking.comment, booking.special_requests, booking.total_price, booking.price_details || null, staySegmentsJson, booking.currency, booking.checkout_task_id, id]
+        );
+      };
+
       try {
-        await activePool.query(
-          `UPDATE hotel_bookings SET hotel_id = ?, room_type_id = ?, room_type_name = ?, check_in_date = ?, check_out_date = ?, guest_count = ?, room_count = ?, status = ?, comment = ?, special_requests = ?, total_price = ?, price_details = ?, currency = ?, checkout_task_id = ?, updated_at = NOW() WHERE id = ?`,
-          [booking.hotel_id, booking.room_type_id, booking.room_type_name, booking.check_in_date, booking.check_out_date, booking.guest_count, booking.room_count, booking.status, booking.comment, booking.special_requests, booking.total_price, booking.price_details || null, booking.currency, booking.checkout_task_id, id]
-        );
+        await updateFullBooking();
       } catch {
-        await activePool.query(
-          `UPDATE hotel_bookings SET hotel_id = ?, room_type_id = ?, room_type_name = ?, check_in_date = ?, check_out_date = ?, guest_count = ?, room_count = ?, status = ?, comment = ?, special_requests = ?, total_price = ?, currency = ?, checkout_task_id = ?, updated_at = NOW() WHERE id = ?`,
-          [booking.hotel_id, booking.room_type_id, booking.room_type_name, booking.check_in_date, booking.check_out_date, booking.guest_count, booking.room_count, booking.status, booking.comment, booking.special_requests, booking.total_price, booking.currency, booking.checkout_task_id, id]
-        );
+        // Self-heal missing columns on MySQL table and retry full update so stay_segments & additional_client_ids are always saved!
+        await Promise.allSettled([
+          activePool.query("ALTER TABLE hotel_bookings ADD COLUMN price_details VARCHAR(500) DEFAULT NULL").catch(() => {}),
+          activePool.query("ALTER TABLE hotel_bookings ADD COLUMN stay_segments LONGTEXT DEFAULT NULL").catch(() => {}),
+          activePool.query("ALTER TABLE hotel_bookings ADD COLUMN additional_client_ids LONGTEXT DEFAULT NULL").catch(() => {}),
+        ]);
+        try {
+          await updateFullBooking();
+        } catch {
+          await activePool.query(
+            `UPDATE hotel_bookings SET hotel_id = ?, room_type_id = ?, room_type_name = ?, check_in_date = ?, check_out_date = ?, guest_count = ?, room_count = ?, status = ?, comment = ?, special_requests = ?, total_price = ?, currency = ?, checkout_task_id = ?, updated_at = NOW() WHERE id = ?`,
+            [booking.hotel_id, booking.room_type_id, booking.room_type_name, booking.check_in_date, booking.check_out_date, booking.guest_count, booking.room_count, booking.status, booking.comment, booking.special_requests, booking.total_price, booking.currency, booking.checkout_task_id, id]
+          );
+        }
       }
       if (cancelledTaskIdToDelete) {
         await activePool.query("DELETE FROM tasks WHERE id = ? AND status = 'Pending'", [cancelledTaskIdToDelete]).catch(() => {});
@@ -5904,7 +6289,7 @@ export const dbService = {
       activity_logs: ['id', 'user_id', 'action', 'entity_type', 'entity_id', 'description', 'created_at'],
       hotels: ['id', 'name', 'city', 'address', 'star_rating', 'phone', 'email', 'notes', 'is_active', 'created_at', 'updated_at'],
       hotel_rooms: ['id', 'hotel_id', 'name', 'price_per_night', 'currency', 'capacity', 'description', 'is_active', 'created_at', 'updated_at'],
-      hotel_bookings: ['id', 'booking_reference', 'client_id', 'hotel_id', 'room_type_id', 'room_type_name', 'check_in_date', 'check_out_date', 'guest_count', 'room_count', 'status', 'comment', 'special_requests', 'total_price', 'price_details', 'currency', 'checkout_task_id', 'created_by_user_id', 'created_at', 'updated_at'],
+      hotel_bookings: ['id', 'booking_reference', 'client_id', 'additional_client_ids', 'hotel_id', 'room_type_id', 'room_type_name', 'check_in_date', 'check_out_date', 'guest_count', 'room_count', 'status', 'comment', 'special_requests', 'total_price', 'price_details', 'stay_segments', 'currency', 'checkout_task_id', 'created_by_user_id', 'created_at', 'updated_at'],
       follow_ups: ['id', 'client_id', 'title', 'reason', 'channel', 'cadence', 'due_date', 'notes', 'message_template', 'priority', 'status', 'task_id', 'assigned_user_id', 'completed_at', 'completed_notes', 'created_at', 'updated_at'],
       invoice_settings: ['id', 'company_name', 'company_tagline', 'logo_url', 'phone', 'whatsapp', 'email', 'website', 'address', 'tax_number', 'bank_details', 'payment_notes', 'terms_and_conditions', 'signature_enabled', 'signature_name', 'signature_designation', 'signature_image_url', 'signature_style', 'default_currency', 'invoice_prefix', 'next_number', 'updated_at'],
       invoice_catalog_items: ['id', 'name', 'description', 'default_unit_price', 'category', 'is_active', 'display_order', 'created_at', 'updated_at'],
@@ -5995,7 +6380,7 @@ export const dbService = {
       { table: 'activity_logs', columns: ['id', 'user_id', 'action', 'entity_type', 'entity_id', 'description', 'created_at'], getRows: () => store.activity_logs || [] },
       { table: 'hotels', columns: ['id', 'name', 'city', 'address', 'star_rating', 'phone', 'email', 'notes', 'is_active', 'created_at', 'updated_at'], getRows: () => store.hotels || [] },
       { table: 'hotel_rooms', columns: ['id', 'hotel_id', 'name', 'price_per_night', 'currency', 'capacity', 'description', 'is_active', 'created_at', 'updated_at'], getRows: () => store.hotel_rooms || [] },
-      { table: 'hotel_bookings', columns: ['id', 'booking_reference', 'client_id', 'hotel_id', 'room_type_id', 'room_type_name', 'check_in_date', 'check_out_date', 'guest_count', 'room_count', 'status', 'comment', 'special_requests', 'total_price', 'price_details', 'currency', 'checkout_task_id', 'created_by_user_id', 'created_at', 'updated_at'], getRows: () => store.hotel_bookings || [] },
+      { table: 'hotel_bookings', columns: ['id', 'booking_reference', 'client_id', 'additional_client_ids', 'hotel_id', 'room_type_id', 'room_type_name', 'check_in_date', 'check_out_date', 'guest_count', 'room_count', 'status', 'comment', 'special_requests', 'total_price', 'price_details', 'stay_segments', 'currency', 'checkout_task_id', 'created_by_user_id', 'created_at', 'updated_at'], getRows: () => store.hotel_bookings || [] },
       { table: 'follow_ups', columns: ['id', 'client_id', 'title', 'reason', 'channel', 'cadence', 'due_date', 'notes', 'message_template', 'priority', 'status', 'task_id', 'assigned_user_id', 'completed_at', 'completed_notes', 'created_at', 'updated_at'], getRows: () => store.follow_ups || [] },
       { table: 'invoice_settings', columns: ['id', 'company_name', 'company_tagline', 'logo_url', 'phone', 'whatsapp', 'email', 'website', 'address', 'tax_number', 'bank_details', 'payment_notes', 'terms_and_conditions', 'signature_enabled', 'signature_name', 'signature_designation', 'signature_image_url', 'signature_style', 'default_currency', 'invoice_prefix', 'next_number', 'updated_at'], getRows: () => (store.invoice_settings ? [store.invoice_settings] : []) },
       { table: 'invoice_catalog_items', columns: ['id', 'name', 'description', 'default_unit_price', 'category', 'is_active', 'display_order', 'created_at', 'updated_at'], getRows: () => store.invoice_catalog_items || [] },
@@ -6006,6 +6391,9 @@ export const dbService = {
 
     const normalizeMySQLVal = (col: string, val: any) => {
       if (val === undefined || val === null) return null;
+      if ((col === 'stay_segments' || col === 'additional_client_ids') && typeof val === 'object') {
+        return JSON.stringify(val);
+      }
       if ((col.endsWith('_at') || col === 'last_login_at') && typeof val === 'string' && val.includes('T')) {
         const d = new Date(val);
         if (!isNaN(d.getTime())) return d;

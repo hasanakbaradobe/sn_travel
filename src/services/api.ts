@@ -927,6 +927,7 @@ class ApiService {
 
   async createHotelBooking(data: {
     client_id: number;
+    additional_client_ids?: number[] | null;
     hotel_id: number;
     room_type_id?: number | null;
     room_type_name?: string | null;
@@ -939,6 +940,18 @@ class ApiService {
     special_requests?: string | null;
     total_price?: number | null;
     price_details?: string | null;
+    stay_segments?: Array<{
+      id?: string;
+      hotel_id: number;
+      hotel_name?: string;
+      hotel_city?: string | null;
+      room_type_id?: number | null;
+      room_type_name?: string | null;
+      check_in_date: string;
+      check_out_date: string;
+      price?: string | null;
+      note?: string | null;
+    }> | null;
     currency?: string;
   }): Promise<HotelBooking> {
     return this.request<HotelBooking>('/hotel-bookings', {

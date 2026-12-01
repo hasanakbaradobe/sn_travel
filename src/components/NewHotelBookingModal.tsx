@@ -4,21 +4,23 @@ import {
   Building2,
   Calendar,
   User,
+  Users,
   BedDouble,
-  DollarSign,
   FileText,
   Clock,
   Sparkles,
   AlertCircle,
   Loader2,
   CheckCircle2,
-  Users,
   Plus,
+  ArrowRightLeft,
+  Trash2,
 } from 'lucide-react';
-import { Client, Hotel, HotelRoom } from '../types';
+import { Client, Hotel, HotelRoom, HotelStaySegment } from '../types';
 import { api } from '../services/api';
 import { ClientSelectSearch } from './ClientSelectSearch';
-import { parseHotelPriceInput } from '../utils/hotelPrice';
+import { ClientAvatar } from './ClientAvatar';
+import { parseHotelPriceInput, calculateStayNights } from '../utils/hotelPrice';
 import { getLocalDateString, addDaysLocal } from '../utils/date';
 
 interface NewHotelBookingModalProps {
@@ -32,12 +34,32 @@ interface NewHotelBookingModalProps {
   onOpenSettingsHotels?: () => void;
 }
 
+interface ExtraStayDraft {
+  id: string;
+  hotel_id: number;
+  room_type_name: string;
+  check_in_date: string;
+  check_out_date: string;
+  note: string;
+}
+
+function addDaysToDateStr(dateStr: string, days: number): string {
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return dateStr;
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  d.setDate(d.getDate() + days);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 export const NewHotelBookingModal: React.FC<NewHotelBookingModalProps> = ({
   isOpen,
   onClose,
   clientId,
   clientName,
-  clients,
+  clients: propClients,
   hotels,
   onBookingCreated,
   onOpenSettingsHotels,
@@ -45,13 +67,16 @@ export const NewHotelBookingModal: React.FC<NewHotelBookingModalProps> = ({
   const todayStr = getLocalDateString();
   const defaultCheckoutStr = addDaysLocal(3);
 
-  const [selectedClientId, setSelectedClientId] = useState<number | null>(clientId || null);
+  const [allClients, setAllClients] = useState<Client[]>(propClients || []);
+  const [selectedClientIds, setSelectedClientIds] = useState<number[]>(clientId ? [clientId] : []);
   const [selectedHotelId, setSelectedHotelId] = useState<number | null>(hotels[0]?.id || null);
   const [selectedRoomTypeId, setSelectedRoomTypeId] = useState<number | null>(null);
   const [customRoomName, setCustomRoomName] = useState('');
   const [useCustomRoom, setUseCustomRoom] = useState(false);
   const [checkInDate, setCheckInDate] = useState(todayStr);
   const [checkOutDate, setCheckOutDate] = useState(defaultCheckoutStr);
+  const [extraStays, setExtraStays] = useState<ExtraStayDraft[]>([]);
+
   const [guestCount, setGuestCount] = useState(1);
   const [roomCount, setRoomCount] = useState(1);
   const [status, setStatus] = useState<'Confirmed' | 'Checked In' | 'Checked Out' | 'Cancelled'>('Confirmed');
@@ -64,6 +89,20 @@ export const NewHotelBookingModal: React.FC<NewHotelBookingModalProps> = ({
   const [loadingRooms, setLoadingRooms] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Ensure full client list is available even if opened from a single-client profile
+  useEffect(() => {
+    if (propClients && propClients.length > 1) {
+      setAllClients(propClients);
+    } else if (isOpen) {
+      api
+        .getClients()
+        .then((list) => setAllClients(list))
+        .catch(() => {
+          if (propClients) setAllClients(propClients);
+        });
+    }
+  }, [propClients, isOpen]);
 
   // Escape key listener
   useEffect(() => {
@@ -79,12 +118,14 @@ export const NewHotelBookingModal: React.FC<NewHotelBookingModalProps> = ({
   // Sync incoming props and reset on open
   useEffect(() => {
     if (isOpen) {
-      setSelectedClientId(clientId || null);
+      setSelectedClientIds(clientId ? [clientId] : []);
+      setGuestCount(1);
       if (hotels.length > 0 && !selectedHotelId) {
         setSelectedHotelId(hotels[0].id);
       }
       setCheckInDate(todayStr);
       setCheckOutDate(defaultCheckoutStr);
+      setExtraStays([]);
       setComment('');
       setSpecialRequests('');
       setTotalPrice('');
@@ -92,6 +133,20 @@ export const NewHotelBookingModal: React.FC<NewHotelBookingModalProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, clientId]);
+
+  const handleAddRoomClient = (cid: number | '') => {
+    if (!cid) return;
+    const numericId = Number(cid);
+    if (!numericId || selectedClientIds.includes(numericId)) return;
+    const nextIds = [...selectedClientIds, numericId];
+    setSelectedClientIds(nextIds);
+    setGuestCount((prev) => Math.max(prev, nextIds.length));
+  };
+
+  const handleRemoveRoomClient = (cid: number) => {
+    const nextIds = selectedClientIds.filter((id) => id !== cid);
+    setSelectedClientIds(nextIds);
+  };
 
   // Load room types whenever hotel changes
   useEffect(() => {
@@ -128,15 +183,10 @@ export const NewHotelBookingModal: React.FC<NewHotelBookingModalProps> = ({
         })
         .finally(() => setLoadingRooms(false));
     }
-  }, [selectedHotelId]);
+  }, [selectedHotelId, hotels]);
 
-  // Calculate nights
-  const nights = React.useMemo(() => {
-    if (!checkInDate || !checkOutDate) return 0;
-    const diff = new Date(checkOutDate).getTime() - new Date(checkInDate).getTime();
-    const days = Math.round(diff / (1000 * 60 * 60 * 24));
-    return days >= 0 ? days : 0;
-  }, [checkInDate, checkOutDate]);
+  // Calculate nights for primary stay
+  const nights = React.useMemo(() => calculateStayNights(checkInDate, checkOutDate), [checkInDate, checkOutDate]);
 
   // Auto-update price when room type, nights, or roomCount change
   useEffect(() => {
@@ -147,7 +197,6 @@ export const NewHotelBookingModal: React.FC<NewHotelBookingModalProps> = ({
     }
   }, [isOpen, useCustomRoom, selectedRoomTypeId, hotelRooms, nights, roomCount]);
 
-  // Auto-update price when room type is manually selected
   const handleRoomSelect = (roomId: number) => {
     setSelectedRoomTypeId(roomId);
     setUseCustomRoom(false);
@@ -157,12 +206,39 @@ export const NewHotelBookingModal: React.FC<NewHotelBookingModalProps> = ({
     }
   };
 
+  const handleAddExtraStay = () => {
+    const prevCheckout =
+      extraStays.length > 0 ? extraStays[extraStays.length - 1].check_out_date : checkOutDate || todayStr;
+    const prevHotelId =
+      extraStays.length > 0 ? extraStays[extraStays.length - 1].hotel_id : selectedHotelId || hotels[0]?.id || 0;
+    const nextHotel = hotels.find((h) => h.id !== prevHotelId) || hotels[0];
+    setExtraStays((prev) => [
+      ...prev,
+      {
+        id: `draft-${Date.now()}-${prev.length + 2}`,
+        hotel_id: nextHotel ? nextHotel.id : prevHotelId,
+        room_type_name: 'Standard Room',
+        check_in_date: prevCheckout,
+        check_out_date: addDaysToDateStr(prevCheckout, 3),
+        note: '',
+      },
+    ]);
+  };
+
+  const handleUpdateExtraStay = (id: string, patch: Partial<ExtraStayDraft>) => {
+    setExtraStays((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+  };
+
+  const handleRemoveExtraStay = (id: string) => {
+    setExtraStays((prev) => prev.filter((s) => s.id !== id));
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
 
-    if (!selectedClientId) {
-      setErrorMsg('Please select a customer.');
+    if (selectedClientIds.length === 0) {
+      setErrorMsg('Please select at least one customer.');
       return;
     }
     if (!selectedHotelId) {
@@ -178,6 +254,18 @@ export const NewHotelBookingModal: React.FC<NewHotelBookingModalProps> = ({
       return;
     }
 
+    for (let i = 0; i < extraStays.length; i++) {
+      const ex = extraStays[i];
+      if (!ex.hotel_id || !ex.check_in_date || !ex.check_out_date) {
+        setErrorMsg(`Please select a hotel and valid dates for Stay #${i + 2}.`);
+        return;
+      }
+      if (ex.check_out_date < ex.check_in_date) {
+        setErrorMsg(`Check-out date must be on or after check-in date for Stay #${i + 2}.`);
+        return;
+      }
+    }
+
     let roomTypeName: string | undefined = undefined;
     let roomTypeId: number | null = null;
 
@@ -189,18 +277,57 @@ export const NewHotelBookingModal: React.FC<NewHotelBookingModalProps> = ({
       roomTypeName = room ? room.name : undefined;
     }
 
+    const firstHotel = hotels.find((h) => h.id === selectedHotelId);
+    const segments: HotelStaySegment[] = [
+      {
+        id: `seg-init-1`,
+        hotel_id: selectedHotelId,
+        hotel_name: firstHotel?.name || 'Hotel',
+        hotel_city: firstHotel?.city || null,
+        room_type_id: roomTypeId,
+        room_type_name: roomTypeName || 'Standard Room',
+        check_in_date: checkInDate,
+        check_out_date: checkOutDate,
+        price: null,
+        note: null,
+      },
+      ...extraStays.map((ex, idx) => {
+        const h = hotels.find((item) => item.id === ex.hotel_id);
+        return {
+          id: `seg-init-${idx + 2}`,
+          hotel_id: ex.hotel_id,
+          hotel_name: h?.name || 'Hotel',
+          hotel_city: h?.city || null,
+          room_type_id: null,
+          room_type_name: ex.room_type_name.trim() || 'Standard Room',
+          check_in_date: ex.check_in_date,
+          check_out_date: ex.check_out_date,
+          price: null,
+          note: ex.note.trim() || null,
+        };
+      }),
+    ].sort((a, b) => {
+      const cmp = a.check_in_date.localeCompare(b.check_in_date);
+      return cmp !== 0 ? cmp : a.check_out_date.localeCompare(b.check_out_date);
+    });
+
+    const latestSeg = segments[segments.length - 1];
     const parsedPrice = parseHotelPriceInput(totalPrice);
+    const primaryClientId = selectedClientIds[0];
+    const additionalClientIds = selectedClientIds.slice(1);
 
     try {
       setSubmitting(true);
       await api.createHotelBooking({
-        client_id: selectedClientId,
-        hotel_id: selectedHotelId,
-        room_type_id: roomTypeId,
-        room_type_name: roomTypeName,
-        check_in_date: checkInDate,
-        check_out_date: checkOutDate,
-        guest_count: guestCount,
+        client_id: primaryClientId,
+        additional_client_ids: additionalClientIds,
+        hotel_id: latestSeg.hotel_id,
+        room_type_id: latestSeg.room_type_id || null,
+        room_type_name: latestSeg.room_type_name || undefined,
+        check_in_date: segments[0].check_in_date,
+        check_out_date: latestSeg.check_out_date,
+        stay_segments: segments,
+        guest_count: Math.max(guestCount, selectedClientIds.length),
         room_count: roomCount,
         status,
         comment: comment.trim() || null,
@@ -221,7 +348,11 @@ export const NewHotelBookingModal: React.FC<NewHotelBookingModalProps> = ({
 
   if (!isOpen) return null;
 
-  const currentHotel = hotels.find((h) => h.id === selectedHotelId);
+  const selectedClients = selectedClientIds
+    .map((id) => allClients.find((c) => c.id === id))
+    .filter((c): c is Client => Boolean(c));
+
+  const availableClientsToAdd = allClients.filter((c) => !selectedClientIds.includes(c.id));
 
   return (
     <div
@@ -241,7 +372,7 @@ export const NewHotelBookingModal: React.FC<NewHotelBookingModalProps> = ({
             <div>
               <h2 className="text-lg font-bold">Assign Hotel to Customer</h2>
               <p className="text-xs text-teal-200">
-                {clientName ? `Booking for: ${clientName}` : 'Create a hotel reservation & automated checkout task'}
+                {clientName ? `Booking for: ${clientName}` : 'Assign one or multiple clients to the same hotel room'}
               </p>
             </div>
           </div>
@@ -266,149 +397,335 @@ export const NewHotelBookingModal: React.FC<NewHotelBookingModalProps> = ({
           <div className="p-3.5 bg-gradient-to-r from-teal-50 to-emerald-50 border border-teal-200/80 rounded-xl flex items-start gap-3">
             <Sparkles className="w-4 h-4 text-teal-700 mt-0.5 shrink-0" />
             <div className="text-xs text-teal-900 leading-relaxed">
-              <span className="font-semibold text-teal-950">Automated Calendar & Task Integration:</span> The check-out
+              <span className="font-semibold text-teal-950">Automated Calendar & Task Integration:</span> The final check-out
               date will be automatically scheduled on the Agency Calendar and a high-priority checkout task will be
-              created for visa & travel operations staff.
+              created for all clients assigned to this room.
             </div>
           </div>
 
-          {/* Customer Selection */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
-              <User className="w-3.5 h-3.5 text-teal-700" />
-              Customer / Client <span className="text-rose-500">*</span>
-            </label>
+          {/* Multi-Client Same Room Selection */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                {selectedClientIds.length > 1 ? (
+                  <Users className="w-3.5 h-3.5 text-teal-700" />
+                ) : (
+                  <User className="w-3.5 h-3.5 text-teal-700" />
+                )}
+                <span>
+                  Customers in This Room ({selectedClientIds.length}){' '}
+                  <span className="text-rose-500">*</span>
+                </span>
+              </label>
+              {selectedClientIds.length > 1 && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
+                  Sharing Same Room ({selectedClientIds.length} Clients)
+                </span>
+              )}
+            </div>
+
+            {/* Selected Room Clients List */}
+            {selectedClients.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {selectedClients.map((c, idx) => (
+                  <div
+                    key={c.id}
+                    className={`p-2.5 rounded-xl border flex items-center justify-between gap-2.5 ${
+                      idx === 0
+                        ? 'bg-teal-50/60 border-teal-300'
+                        : 'bg-slate-50 border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <ClientAvatar
+                        fullName={c.full_name}
+                        photoUrl={c.photo_url}
+                        size="sm"
+                        className="ring-1 ring-slate-300 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-bold text-slate-900 truncate">{c.full_name}</span>
+                          <span
+                            className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded shrink-0 ${
+                              idx === 0
+                                ? 'bg-teal-700 text-white'
+                                : 'bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {idx === 0 ? 'Primary' : `Guest #${idx + 1}`}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-slate-500 font-mono truncate">
+                          {c.passport_number} • {c.client_id}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveRoomClient(c.id)}
+                      title="Remove client from room"
+                      className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Search & Add Client to Same Room */}
             <ClientSelectSearch
-              clients={clients}
-              selectedClientId={selectedClientId || ''}
-              onSelectClient={(cid) => setSelectedClientId(cid ? Number(cid) : null)}
-              placeholder="Search customer by name, passport number, or CL-ID..."
-              required
+              clients={availableClientsToAdd}
+              selectedClientId=""
+              onSelectClient={handleAddRoomClient}
+              placeholder={
+                selectedClientIds.length === 0
+                  ? 'Search customer by name, passport number, or CL-ID...'
+                  : '+ Add another client to share this same room (search by name, passport, or CL-ID)...'
+              }
             />
           </div>
 
-          {/* Hotel Selection */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                  <Building2 className="w-3.5 h-3.5 text-teal-700" />
-                  Select Hotel <span className="text-rose-500">*</span>
-                </label>
-                {onOpenSettingsHotels && (
+          {/* Hotel Selection (Stay #1) */}
+          <div className="space-y-3">
+            {extraStays.length > 0 && (
+              <div className="text-xs font-bold text-teal-900 bg-teal-50 px-2.5 py-1 rounded-lg border border-teal-200 inline-flex items-center gap-1.5">
+                <span>Stay #1 (Initial Hotel)</span>
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-teal-700" />
+                    Select Hotel <span className="text-rose-500">*</span>
+                  </label>
+                  {onOpenSettingsHotels && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenSettingsHotels();
+                      }}
+                      className="text-[11px] text-teal-700 hover:text-teal-900 font-medium hover:underline"
+                    >
+                      + Manage Hotels
+                    </button>
+                  )}
+                </div>
+                <select
+                  value={selectedHotelId || ''}
+                  onChange={(e) => setSelectedHotelId(Number(e.target.value))}
+                  className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  required
+                >
+                  {hotels.map((h) => (
+                    <option key={h.id} value={h.id}>
+                      {h.name} {h.city ? `(${h.city})` : ''} {h.star_rating ? `• ${h.star_rating}★` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Room Type */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                    <BedDouble className="w-3.5 h-3.5 text-teal-700" />
+                    Room Type <span className="text-rose-500">*</span>
+                  </label>
                   <button
                     type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenSettingsHotels();
-                    }}
-                    className="text-[11px] text-teal-700 hover:text-teal-900 font-medium hover:underline"
+                    onClick={() => setUseCustomRoom(!useCustomRoom)}
+                    className="text-[11px] text-slate-500 hover:text-teal-700 underline"
                   >
-                    + Manage Hotels
+                    {useCustomRoom ? 'Pick from list' : 'Custom type'}
                   </button>
+                </div>
+
+                {useCustomRoom ? (
+                  <input
+                    type="text"
+                    value={customRoomName}
+                    onChange={(e) => setCustomRoomName(e.target.value)}
+                    placeholder="e.g. Deluxe Twin Bed, Executive Suite"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  />
+                ) : (
+                  <select
+                    value={selectedRoomTypeId || ''}
+                    onChange={(e) => handleRoomSelect(Number(e.target.value))}
+                    disabled={loadingRooms || hotelRooms.length === 0}
+                    className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:bg-slate-100"
+                  >
+                    {hotelRooms.length === 0 ? (
+                      <option value="">No pre-set rooms (click custom type)</option>
+                    ) : (
+                      hotelRooms.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name} {r.price_per_night ? `— $${r.price_per_night}/night` : ''} (Cap: {r.capacity || 2})
+                        </option>
+                      ))
+                    )}
+                  </select>
                 )}
               </div>
-              <select
-                value={selectedHotelId || ''}
-                onChange={(e) => setSelectedHotelId(Number(e.target.value))}
-                className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
-                required
-              >
-                {hotels.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.name} {h.city ? `(${h.city})` : ''} {h.star_rating ? `• ${h.star_rating}★` : ''}
-                  </option>
-                ))}
-              </select>
             </div>
 
-            {/* Room Type */}
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                  <BedDouble className="w-3.5 h-3.5 text-teal-700" />
-                  Room Type <span className="text-rose-500">*</span>
+            {/* Dates & Duration (Stay #1) */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-teal-700" />
+                  Check-in Date <span className="text-rose-500">*</span>
                 </label>
-                <button
-                  type="button"
-                  onClick={() => setUseCustomRoom(!useCustomRoom)}
-                  className="text-[11px] text-slate-500 hover:text-teal-700 underline"
-                >
-                  {useCustomRoom ? 'Pick from list' : 'Custom type'}
-                </button>
+                <input
+                  type="date"
+                  value={checkInDate}
+                  onChange={(e) => setCheckInDate(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 font-medium"
+                  required
+                />
               </div>
 
-              {useCustomRoom ? (
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-emerald-700" />
+                  Check-out Date <span className="text-rose-500">*</span>
+                </label>
                 <input
-                  type="text"
-                  value={customRoomName}
-                  onChange={(e) => setCustomRoomName(e.target.value)}
-                  placeholder="e.g. Deluxe Twin Bed, Executive Suite"
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  type="date"
+                  value={checkOutDate}
+                  min={checkInDate}
+                  onChange={(e) => setCheckOutDate(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 font-medium text-emerald-900"
+                  required
                 />
-              ) : (
-                <select
-                  value={selectedRoomTypeId || ''}
-                  onChange={(e) => handleRoomSelect(Number(e.target.value))}
-                  disabled={loadingRooms || hotelRooms.length === 0}
-                  className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:bg-slate-100"
-                >
-                  {hotelRooms.length === 0 ? (
-                    <option value="">No pre-set rooms (click custom type)</option>
-                  ) : (
-                    hotelRooms.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.name} {r.price_per_night ? `— $${r.price_per_night}/night` : ''} (Cap: {r.capacity || 2})
-                      </option>
-                    ))
-                  )}
-                </select>
-              )}
+              </div>
+
+              <div className="flex flex-col justify-end">
+                <div className="px-3 py-2 bg-white rounded-xl border border-slate-200 flex items-center justify-between">
+                  <span className="text-xs text-slate-500 flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5 text-slate-400" />
+                    Duration:
+                  </span>
+                  <span className="text-sm font-bold text-teal-800">
+                    {nights} {nights === 1 ? 'Night' : 'Nights'}
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* Dates & Duration */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5 text-teal-700" />
-                Check-in Date <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="date"
-                value={checkInDate}
-                onChange={(e) => setCheckInDate(e.target.value)}
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 font-medium"
-                required
-              />
-            </div>
+          {/* Extra Hotel Stays on Same Card (Multi-Hotel Assignment by Check-in & Check-out Date) */}
+          <div className="space-y-3">
+            {extraStays.map((ex, idx) => {
+              const exNights = calculateStayNights(ex.check_in_date, ex.check_out_date);
+              return (
+                <div
+                  key={ex.id}
+                  className="p-4 bg-indigo-50/50 border border-indigo-200 rounded-xl space-y-3 relative"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-indigo-950 bg-indigo-100 px-2.5 py-0.5 rounded-md border border-indigo-200 flex items-center gap-1.5">
+                      <ArrowRightLeft className="w-3.5 h-3.5 text-indigo-700" />
+                      <span>Stay #{idx + 2} (Hotel Change on Same Card)</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveExtraStay(ex.id)}
+                      className="text-xs text-rose-600 hover:text-rose-800 flex items-center gap-1 font-semibold px-2 py-0.5 rounded hover:bg-rose-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remove</span>
+                    </button>
+                  </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5 text-emerald-700" />
-                Check-out Date <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="date"
-                value={checkOutDate}
-                min={checkInDate}
-                onChange={(e) => setCheckOutDate(e.target.value)}
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 font-medium text-emerald-900"
-                required
-              />
-            </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                        Next Hotel <span className="text-rose-500">*</span>
+                      </label>
+                      <select
+                        value={ex.hotel_id}
+                        onChange={(e) => handleUpdateExtraStay(ex.id, { hotel_id: Number(e.target.value) })}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold"
+                        required
+                      >
+                        {hotels.map((h) => (
+                          <option key={h.id} value={h.id}>
+                            {h.name} {h.city ? `(${h.city})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                        Room Type
+                      </label>
+                      <input
+                        type="text"
+                        value={ex.room_type_name}
+                        onChange={(e) => handleUpdateExtraStay(ex.id, { room_type_name: e.target.value })}
+                        placeholder="e.g. Standard Room, Deluxe Twin"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs"
+                      />
+                    </div>
+                  </div>
 
-            <div className="flex flex-col justify-end">
-              <div className="px-3 py-2 bg-white rounded-xl border border-slate-200 flex items-center justify-between">
-                <span className="text-xs text-slate-500 flex items-center gap-1">
-                  <Clock className="w-3.5 h-3.5 text-slate-400" />
-                  Duration:
-                </span>
-                <span className="text-sm font-bold text-teal-800">
-                  {nights} {nights === 1 ? 'Night' : 'Nights'}
-                </span>
-              </div>
-            </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                        Check-in Date <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="date"
+                        value={ex.check_in_date}
+                        onChange={(e) => handleUpdateExtraStay(ex.id, { check_in_date: e.target.value })}
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                        Check-out Date <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="date"
+                        value={ex.check_out_date}
+                        min={ex.check_in_date}
+                        onChange={(e) => handleUpdateExtraStay(ex.id, { check_out_date: e.target.value })}
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-emerald-900"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                        Stay Note ({exNights} {exNights === 1 ? 'Night' : 'Nights'})
+                      </label>
+                      <input
+                        type="text"
+                        value={ex.note}
+                        onChange={(e) => handleUpdateExtraStay(ex.id, { note: e.target.value })}
+                        placeholder="e.g. Changed hotel"
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={handleAddExtraStay}
+              className="w-full py-2 px-3 bg-indigo-50/70 hover:bg-indigo-100/80 text-indigo-800 border border-dashed border-indigo-300 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 text-indigo-600" />
+              <span>Add Another Hotel Stay by Check-in & Check-out Date (Same Card)</span>
+            </button>
           </div>
 
           {/* Occupancy & Status & Price */}
@@ -529,7 +846,11 @@ export const NewHotelBookingModal: React.FC<NewHotelBookingModalProps> = ({
               ) : (
                 <>
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Assign Hotel & Schedule Checkout</span>
+                  <span>
+                    {extraStays.length > 0
+                      ? `Assign ${extraStays.length + 1} Hotels on Same Card`
+                      : 'Assign Hotel & Schedule Checkout'}
+                  </span>
                 </>
               )}
             </button>

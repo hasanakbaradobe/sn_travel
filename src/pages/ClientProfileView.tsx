@@ -32,6 +32,9 @@ import {
   DollarSign,
   Printer,
   X,
+  ArrowRightLeft,
+  ArrowRight,
+  Users,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { ClientProfileDetails, ApplicationStatus, Country, HotelBooking, FollowUp, Invoice, User as UserType } from '../types';
@@ -46,7 +49,13 @@ import { CreateFollowUpModal } from '../components/CreateFollowUpModal';
 import { CreateInvoiceModal } from '../components/CreateInvoiceModal';
 import { InvoiceDetailModal } from '../components/InvoiceDetailModal';
 import { Hotel } from '../types';
-import { getBookingPriceString, parseHotelPriceInput } from '../utils/hotelPrice';
+import {
+  getBookingPriceString,
+  parseHotelPriceInput,
+  getBookingStaySegments,
+  getBookingGuests,
+  calculateStayNights,
+} from '../utils/hotelPrice';
 
 interface ClientProfileViewProps {
   clientId: number;
@@ -95,6 +104,7 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
   const [bookingModalOpen, setBookingModalOpen] = useState(false);
   const [selectedBookingForDetail, setSelectedBookingForDetail] = useState<HotelBooking | null>(null);
   const [bookingDetailModalOpen, setBookingDetailModalOpen] = useState(false);
+  const [openChangeHotelInProfile, setOpenChangeHotelInProfile] = useState(false);
   const [followUpModalOpen, setFollowUpModalOpen] = useState(false);
   const [createInvoiceModalOpen, setCreateInvoiceModalOpen] = useState(false);
   const [detailInvoiceModalOpen, setDetailInvoiceModalOpen] = useState(false);
@@ -1481,8 +1491,10 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
               </div>
             ) : (
               client.hotel_bookings.map((booking) => {
-                const isCheckedOut = booking.status === 'Checked Out';
-                const isCancelled = booking.status === 'Cancelled';
+                const segments = getBookingStaySegments(booking);
+                const guests = getBookingGuests(booking);
+                const isMultiHotel = segments.length > 1;
+                const totalNights = calculateStayNights(booking.check_in_date, booking.check_out_date);
 
                 return (
                   <div
@@ -1491,10 +1503,22 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
                   >
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="font-mono text-xs font-bold text-teal-800 bg-teal-50 px-2 py-0.5 rounded border border-teal-200">
                             {booking.booking_reference}
                           </span>
+                          {guests.length > 1 && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-bold">
+                              <Users className="w-3 h-3 text-teal-700" />
+                              <span>{guests.length} Clients in Same Room</span>
+                            </span>
+                          )}
+                          {isMultiHotel && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold">
+                              <ArrowRightLeft className="w-3 h-3 text-indigo-600" />
+                              <span>{segments.length} Hotels on Card</span>
+                            </span>
+                          )}
                           <span
                             className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
                               booking.status === 'Checked In'
@@ -1524,6 +1548,10 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
                           <span>•</span>
                           <span>Guests: {booking.guest_count}</span>
                           {booking.room_count > 1 && <span>• Rooms: {booking.room_count}</span>}
+                          <span>•</span>
+                          <span className="font-semibold text-teal-800">
+                            {totalNights} {totalNights === 1 ? 'Night' : 'Nights'}
+                          </span>
                         </div>
                       </div>
 
@@ -1531,9 +1559,21 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
                         <button
                           onClick={() => {
                             setSelectedBookingForDetail(booking);
+                            setOpenChangeHotelInProfile(true);
                             setBookingDetailModalOpen(true);
                           }}
-                          className="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold flex items-center gap-1 transition"
+                          className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-lg text-xs font-bold flex items-center gap-1 transition cursor-pointer"
+                        >
+                          <ArrowRightLeft className="w-3.5 h-3.5 text-indigo-600" />
+                          <span>+ Change Hotel</span>
+                        </button>
+                        <button
+                          onClick={() => {
+                            setSelectedBookingForDetail(booking);
+                            setOpenChangeHotelInProfile(false);
+                            setBookingDetailModalOpen(true);
+                          }}
+                          className="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
                         >
                           <Eye className="w-3.5 h-3.5 text-slate-500" />
                           <span>View / Edit</span>
@@ -1541,23 +1581,110 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Stay Dates Box */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3 rounded-lg border border-slate-100 text-xs">
-                      <div className="flex items-center gap-2 text-slate-700">
-                        <Calendar className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <div>
-                          <span className="text-[10px] text-slate-400 block uppercase font-bold">Check-In</span>
-                          <span className="font-semibold text-slate-900">{booking.check_in_date}</span>
+                    {/* Roommates / Co-Guests in Same Room */}
+                    {guests.length > 1 && (
+                      <div className="p-2.5 bg-teal-50/40 border border-teal-200/80 rounded-xl space-y-1.5">
+                        <div className="text-[11px] font-bold text-teal-950 flex items-center gap-1.5">
+                          <Users className="w-3.5 h-3.5 text-teal-700" />
+                          <span>Customers Sharing This Room ({guests.length})</span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {guests.map((g, idx) => (
+                            <div
+                              key={g.client_id}
+                              className="flex items-center gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-teal-100 shadow-2xs"
+                            >
+                              <ClientAvatar
+                                fullName={g.client_name || 'Client'}
+                                photoUrl={g.client_photo_url}
+                                size="sm"
+                              />
+                              <div className="text-xs">
+                                <div className="font-bold text-slate-900 flex items-center gap-1">
+                                  <span>{g.client_name}</span>
+                                  <span className="text-[9px] font-extrabold px-1.5 py-0.2 rounded bg-teal-50 text-teal-800 border border-teal-200">
+                                    {idx === 0 ? 'Primary' : `#${idx + 1}`}
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-slate-500 font-mono">
+                                  {g.passport_number || g.client_code}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
                         </div>
                       </div>
-                      <div className="flex items-center gap-2 text-slate-700">
-                        <Calendar className="w-4 h-4 text-amber-600 shrink-0" />
-                        <div>
-                          <span className="text-[10px] text-slate-400 block uppercase font-bold">Check-Out (Auto Calendar)</span>
-                          <span className="font-bold text-amber-900">{booking.check_out_date}</span>
+                    )}
+
+                    {/* Multi-Hotel Stays Breakdown or Single Stay Dates Box */}
+                    {isMultiHotel ? (
+                      <div className="p-3 bg-indigo-50/40 rounded-xl border border-indigo-200/80 space-y-2">
+                        <div className="flex items-center justify-between text-xs pb-1.5 border-b border-indigo-100">
+                          <span className="font-bold text-indigo-950 flex items-center gap-1.5">
+                            <ArrowRightLeft className="w-3.5 h-3.5 text-indigo-700" />
+                            Assigned Hotels by Check-in & Check-out Date
+                          </span>
+                          <span className="text-[11px] font-bold text-indigo-800 bg-white px-2 py-0.5 rounded border border-indigo-200">
+                            {booking.check_in_date} → {booking.check_out_date} ({totalNights} Nights)
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {segments.map((seg, idx) => {
+                            const segNights = calculateStayNights(seg.check_in_date, seg.check_out_date);
+                            return (
+                              <div
+                                key={seg.id}
+                                className="p-2.5 bg-white rounded-lg border border-indigo-100 text-xs space-y-1 shadow-2xs"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-bold text-slate-900 truncate flex items-center gap-1.5">
+                                    <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-extrabold">
+                                      Stay #{idx + 1}
+                                    </span>
+                                    <span className="truncate">{seg.hotel_name}</span>
+                                  </span>
+                                  <span className="text-[10px] font-bold text-teal-800 bg-teal-50 px-1.5 py-0.5 rounded border border-teal-200 shrink-0">
+                                    {segNights}N
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between text-[11px] text-slate-600">
+                                  <span className="font-mono font-semibold text-slate-800 flex items-center gap-1">
+                                    <span>{seg.check_in_date}</span>
+                                    <ArrowRight className="w-3 h-3 text-slate-400" />
+                                    <span className="text-emerald-800 font-bold">{seg.check_out_date}</span>
+                                  </span>
+                                  {seg.room_type_name && (
+                                    <span className="text-slate-500 truncate max-w-[120px]">{seg.room_type_name}</span>
+                                  )}
+                                </div>
+                                {seg.note && (
+                                  <div className="text-[10px] text-indigo-800 bg-indigo-50 px-1.5 py-0.5 rounded">
+                                    {seg.note}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
-                    </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3 rounded-lg border border-slate-100 text-xs">
+                        <div className="flex items-center gap-2 text-slate-700">
+                          <Calendar className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <div>
+                            <span className="text-[10px] text-slate-400 block uppercase font-bold">Check-In</span>
+                            <span className="font-semibold text-slate-900">{booking.check_in_date}</span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 text-slate-700">
+                          <Calendar className="w-4 h-4 text-amber-600 shrink-0" />
+                          <div>
+                            <span className="text-[10px] text-slate-400 block uppercase font-bold">Check-Out (Auto Calendar)</span>
+                            <span className="font-bold text-amber-900">{booking.check_out_date}</span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Price & Payment Breakdown */}
                     {(() => {
@@ -2241,8 +2368,11 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
         onClose={() => {
           setBookingDetailModalOpen(false);
           setSelectedBookingForDetail(null);
+          setOpenChangeHotelInProfile(false);
         }}
         booking={selectedBookingForDetail}
+        hotels={hotelsList}
+        initialOpenChangeHotel={openChangeHotelInProfile}
         onUpdated={() => {
           fetchClientData(true);
           if (onRefreshData) onRefreshData();

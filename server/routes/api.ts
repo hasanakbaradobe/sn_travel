@@ -1831,6 +1831,7 @@ apiRouter.post('/hotel-bookings', async (req: Request, res: Response) => {
   const currentUser = (req as any).user;
   const {
     client_id,
+    additional_client_ids,
     hotel_id,
     room_type_id,
     room_type_name,
@@ -1843,6 +1844,7 @@ apiRouter.post('/hotel-bookings', async (req: Request, res: Response) => {
     special_requests,
     total_price,
     price_details,
+    stay_segments,
     currency,
   } = req.body;
 
@@ -1865,6 +1867,9 @@ apiRouter.post('/hotel-bookings', async (req: Request, res: Response) => {
     const booking = await dbService.createHotelBooking(
       {
         client_id: parseInt(client_id, 10),
+        additional_client_ids: Array.isArray(additional_client_ids)
+          ? additional_client_ids.map((x: any) => parseInt(String(x), 10)).filter((n: number) => !isNaN(n) && n > 0)
+          : undefined,
         hotel_id: parseInt(hotel_id, 10),
         room_type_id: room_type_id ? parseInt(room_type_id, 10) : undefined,
         room_type_name,
@@ -1877,6 +1882,7 @@ apiRouter.post('/hotel-bookings', async (req: Request, res: Response) => {
         special_requests,
         total_price,
         price_details,
+        stay_segments,
         currency,
       },
       currentUser.id
