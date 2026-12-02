@@ -35,9 +35,11 @@ import {
   ArrowRightLeft,
   ArrowRight,
   Users,
+  FileText,
+  Activity,
 } from 'lucide-react';
 import { api } from '../services/api';
-import { ClientProfileDetails, ApplicationStatus, Country, HotelBooking, FollowUp, Invoice, User as UserType } from '../types';
+import { ClientProfileDetails, ApplicationStatus, Country, HotelBooking, FollowUp, Invoice, Task, User as UserType } from '../types';
 import { STATUS_CONFIG, getPriorityBadge } from '../utils/status';
 import { CountrySelectSearch } from '../components/CountrySelectSearch';
 import { ClientAvatar } from '../components/ClientAvatar';
@@ -64,6 +66,7 @@ interface ClientProfileViewProps {
   onOpenNewApplication: (clientId: number, clientName: string) => void;
   onOpenNewTask: (clientId: number, clientName: string) => void;
   onOpenStatusModal: (applicationId: number) => void;
+  onToggleTask?: (taskId: number, fallbackTask?: Task) => void;
   onClientDeleted: () => void;
   onOpenBookHotel?: (clientId: number, clientName: string) => void;
   onOpenNewFollowUp?: (clientId: number, clientName: string) => void;
@@ -78,6 +81,7 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
   onOpenNewApplication,
   onOpenNewTask,
   onOpenStatusModal,
+  onToggleTask,
   onClientDeleted,
   onOpenBookHotel,
   onOpenNewFollowUp,
@@ -87,6 +91,8 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
   const [client, setClient] = useState<ClientProfileDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'overview' | 'applications' | 'hotels' | 'tasks' | 'followups' | 'invoices' | 'comments' | 'activity'>('overview');
+  const [overviewActivityFilter, setOverviewActivityFilter] = useState<'all' | 'visa' | 'hotel' | 'task' | 'followup'>('all');
+  const [showCompletedInOverview, setShowCompletedInOverview] = useState(false);
   const [usersList, setUsersList] = useState<UserType[]>(users || []);
   const [commentMessage, setCommentMessage] = useState('');
   const [submittingComment, setSubmittingComment] = useState(false);
@@ -327,6 +333,32 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
   };
 
   const handleToggleTask = async (taskId: number) => {
+    const targetTask = client?.tasks.find((t) => t.id === taskId);
+    if (onToggleTask) {
+      const linkedApp =
+        (targetTask?.application_id
+          ? client?.applications.find((a) => a.id === targetTask.application_id)
+          : undefined) ||
+        client?.applications.find(
+          (a) => a.status === 'Pending Collection' || Boolean(a.delivery_date) || a.status !== 'Returned'
+        ) ||
+        client?.applications[0];
+
+      await onToggleTask(
+        taskId,
+        targetTask
+          ? {
+              ...targetTask,
+              client_id: targetTask.client_id || client?.id,
+              client_name: targetTask.client_name || client?.full_name,
+              application_id: targetTask.application_id || linkedApp?.id || null,
+              application_code: targetTask.application_code || linkedApp?.application_id,
+            }
+          : undefined
+      );
+      return;
+    }
+
     try {
       await api.toggleTaskStatus(taskId);
       fetchClientData(true);
@@ -1271,73 +1303,896 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
             </div>
           </div>
 
-          {/* Custom Profile Fields (Configured in Settings) */}
-          <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 shadow-xs p-5 space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-              <h2 className="font-bold text-sm text-slate-900 uppercase tracking-wide flex items-center gap-2">
-                <Briefcase className="w-4 h-4 text-sky-700" />
-                Custom Profile Attributes (Configured Fields)
-              </h2>
-              <span className="text-[11px] text-slate-400">
-                Customizable by Super Admin
-              </span>
-            </div>
+          {/* Smart Active Activity, Tasks, Visa, Hotel & Follow-ups Hub + Custom Profile Fields */}
+          <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 shadow-xs p-5 space-y-6">
+            {(() => {
+              const todayStr = new Date().toISOString().slice(0, 10);
+              const allApps = client.applications || [];
+              const activeVisas = allApps.filter(
+                (a) => a.status !== 'Returned' && a.status !== 'Rejected'
+              );
+              const displayedVisas = showCompletedInOverview
+                ? allApps
+                : activeVisas.length > 0
+                ? activeVisas
+                : allApps.slice(0, 1);
 
-            {client.custom_values.length === 0 ? (
-              <div className="p-6 text-center text-slate-400 text-xs border border-dashed border-slate-200 rounded-xl">
-                No custom attribute values recorded for this client yet. Super Admin can manage custom fields under Settings → Client Fields.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {client.custom_values.map((cv) => (
-                  <div key={cv.field_id} className="p-3 bg-slate-50 rounded-xl border border-slate-100 space-y-1">
-                    <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
-                      {cv.field_label}
-                    </span>
-                    <span className="text-sm font-medium text-slate-900 block break-words">
-                      {cv.field_value || '—'}
-                    </span>
+              const allHotels = client.hotel_bookings || [];
+              const activeHotels = allHotels.filter(
+                (h) => h.status === 'Confirmed' || h.status === 'Checked In'
+              );
+              const displayedHotels = showCompletedInOverview ? allHotels : activeHotels;
+
+              const allTasks = [...(client.tasks || [])].sort((a, b) =>
+                String(a.due_date || '').localeCompare(String(b.due_date || ''))
+              );
+              const pendingTasks = allTasks.filter((t) => t.status === 'Pending');
+              const overdueTasks = pendingTasks.filter((t) => t.due_date && t.due_date < todayStr);
+              const displayedTasks = showCompletedInOverview ? allTasks : pendingTasks;
+
+              const allFollowUps = [...(client.follow_ups || [])].sort((a, b) =>
+                String(a.due_date || '').localeCompare(String(b.due_date || ''))
+              );
+              const pendingFollowUps = allFollowUps.filter((f) => f.status === 'Pending');
+              const overdueFollowUps = pendingFollowUps.filter((f) => f.due_date && f.due_date < todayStr);
+              const displayedFollowUps = showCompletedInOverview ? allFollowUps : pendingFollowUps;
+
+              const totalActiveCount =
+                activeVisas.length + activeHotels.length + pendingTasks.length + pendingFollowUps.length;
+
+              const urgentAlertsCount =
+                overdueTasks.length +
+                overdueFollowUps.length +
+                activeVisas.filter((a) => a.status === 'Online Review Completed' && !a.delivery_date).length;
+
+              return (
+                <div className="space-y-5">
+                  {/* Hub Header & Quick Filter Bar */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h2 className="font-bold text-sm text-slate-900 uppercase tracking-wide flex items-center gap-2">
+                          <Activity className="w-4 h-4 text-sky-700" />
+                          <span>Active Client Operations & Tasks Hub</span>
+                        </h2>
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200">
+                          {totalActiveCount} Active
+                        </span>
+                        {urgentAlertsCount > 0 && (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 flex items-center gap-1">
+                            <AlertTriangle className="w-3 h-3 text-rose-600" />
+                            <span>{urgentAlertsCount} Needs Attention</span>
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Smart real-time view of this client&apos;s visa progress, hotel stays, pending tasks, and follow-up reminders.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
+                      {overviewActivityFilter !== 'all' && (
+                        <button
+                          type="button"
+                          onClick={() => setOverviewActivityFilter('all')}
+                          className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer"
+                        >
+                          Show All Sections
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowCompletedInOverview((prev) => !prev)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                          showCompletedInOverview
+                            ? 'bg-sky-50 text-sky-800 border-sky-200'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        {showCompletedInOverview ? 'Showing All History' : 'Active Only'}
+                      </button>
+                    </div>
                   </div>
-                ))}
-              </div>
-            )}
 
-            {/* Quick Google Drive Banner */}
-            <div className="p-4 bg-gradient-to-r from-amber-50 to-orange-50 rounded-xl border border-amber-200 flex items-center justify-between gap-4 mt-6">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg bg-amber-500/20 text-amber-800 flex items-center justify-center shrink-0">
-                  <FolderOpen className="w-5 h-5 text-amber-700" />
+                  {/* 4 Smart Interactive Category KPI Cards */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {/* Visa KPI Card */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOverviewActivityFilter((prev) => (prev === 'visa' ? 'all' : 'visa'))
+                      }
+                      className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                        overviewActivityFilter === 'visa'
+                          ? 'bg-sky-50 border-sky-400 ring-2 ring-sky-500/20'
+                          : 'bg-slate-50/70 hover:bg-sky-50/50 border-slate-200/90'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-sky-800 flex items-center gap-1">
+                          <FileText className="w-3.5 h-3.5 text-sky-700" />
+                          <span>Visa</span>
+                        </span>
+                        <span className="text-xs font-extrabold px-1.5 py-0.2 rounded-md bg-sky-100 text-sky-900">
+                          {activeVisas.length}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 text-xs font-semibold text-slate-900 truncate">
+                        {activeVisas[0]
+                          ? activeVisas[0].status
+                          : allApps[0]
+                          ? `${allApps[0].status}`
+                          : 'No Visa Yet'}
+                      </div>
+                      <div className="text-[10px] text-slate-500 truncate">
+                        {allApps.length} total {allApps.length === 1 ? 'application' : 'applications'}
+                      </div>
+                    </button>
+
+                    {/* Hotel KPI Card */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOverviewActivityFilter((prev) => (prev === 'hotel' ? 'all' : 'hotel'))
+                      }
+                      className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                        overviewActivityFilter === 'hotel'
+                          ? 'bg-teal-50 border-teal-400 ring-2 ring-teal-500/20'
+                          : 'bg-slate-50/70 hover:bg-teal-50/50 border-slate-200/90'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-teal-800 flex items-center gap-1">
+                          <Building2 className="w-3.5 h-3.5 text-teal-700" />
+                          <span>Hotel</span>
+                        </span>
+                        <span className="text-xs font-extrabold px-1.5 py-0.2 rounded-md bg-teal-100 text-teal-900">
+                          {activeHotels.length}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 text-xs font-semibold text-slate-900 truncate">
+                        {activeHotels[0]
+                          ? activeHotels[0].hotel_name
+                          : allHotels[0]
+                          ? 'Checked Out'
+                          : 'No Active Stay'}
+                      </div>
+                      <div className="text-[10px] text-slate-500 truncate">
+                        {activeHotels[0]
+                          ? `Out: ${activeHotels[0].check_out_date}`
+                          : `${allHotels.length} total bookings`}
+                      </div>
+                    </button>
+
+                    {/* Tasks KPI Card */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOverviewActivityFilter((prev) => (prev === 'task' ? 'all' : 'task'))
+                      }
+                      className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                        overviewActivityFilter === 'task'
+                          ? 'bg-amber-50 border-amber-400 ring-2 ring-amber-500/20'
+                          : 'bg-slate-50/70 hover:bg-amber-50/50 border-slate-200/90'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-amber-900 flex items-center gap-1">
+                          <CheckSquare className="w-3.5 h-3.5 text-amber-700" />
+                          <span>Tasks</span>
+                        </span>
+                        <span
+                          className={`text-xs font-extrabold px-1.5 py-0.2 rounded-md ${
+                            overdueTasks.length > 0
+                              ? 'bg-rose-100 text-rose-800'
+                              : 'bg-amber-100 text-amber-900'
+                          }`}
+                        >
+                          {pendingTasks.length}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 text-xs font-semibold text-slate-900 truncate">
+                        {overdueTasks.length > 0
+                          ? `${overdueTasks.length} Overdue!`
+                          : pendingTasks[0]
+                          ? pendingTasks[0].title
+                          : 'All Completed'}
+                      </div>
+                      <div className="text-[10px] text-slate-500 truncate">
+                        {pendingTasks[0]
+                          ? `Next due: ${pendingTasks[0].due_date}`
+                          : `${allTasks.length} total tasks`}
+                      </div>
+                    </button>
+
+                    {/* Active Follow-ups KPI Card */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOverviewActivityFilter((prev) => (prev === 'followup' ? 'all' : 'followup'))
+                      }
+                      className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                        overviewActivityFilter === 'followup'
+                          ? 'bg-emerald-50 border-emerald-400 ring-2 ring-emerald-500/20'
+                          : 'bg-slate-50/70 hover:bg-emerald-50/50 border-slate-200/90'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-900 flex items-center gap-1">
+                          <MessageSquarePlus className="w-3.5 h-3.5 text-emerald-700" />
+                          <span>Follow-up</span>
+                        </span>
+                        <span
+                          className={`text-xs font-extrabold px-1.5 py-0.2 rounded-md ${
+                            overdueFollowUps.length > 0
+                              ? 'bg-rose-100 text-rose-800'
+                              : 'bg-emerald-100 text-emerald-900'
+                          }`}
+                        >
+                          {pendingFollowUps.length}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 text-xs font-semibold text-slate-900 truncate">
+                        {overdueFollowUps.length > 0
+                          ? `${overdueFollowUps.length} Overdue!`
+                          : pendingFollowUps[0]
+                          ? pendingFollowUps[0].title
+                          : 'No Pending'}
+                      </div>
+                      <div className="text-[10px] text-slate-500 truncate">
+                        {pendingFollowUps[0]
+                          ? `Due: ${pendingFollowUps[0].due_date}`
+                          : `${allFollowUps.length} total reminders`}
+                      </div>
+                    </button>
+                  </div>
+
+                  {/* 1. ACTIVE VISA APPLICATIONS SECTION */}
+                  {(overviewActivityFilter === 'all' || overviewActivityFilter === 'visa') && (
+                    <div className="rounded-xl border border-slate-200 overflow-hidden">
+                      <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <FileText className="w-4 h-4 text-sky-700" />
+                          <h3 className="font-bold text-xs text-slate-800 uppercase tracking-wider">
+                            Active Visa Applications ({activeVisas.length})
+                          </h3>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {allApps.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('applications')}
+                              className="text-[11px] font-semibold text-sky-700 hover:underline cursor-pointer"
+                            >
+                              View All ({allApps.length}) →
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onOpenNewApplication(client.id, client.full_name)}
+                            className="px-2.5 py-1 bg-sky-700 hover:bg-sky-800 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>New Visa</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {displayedVisas.length === 0 ? (
+                        <div className="p-4 text-center text-xs text-slate-400">
+                          No active visa application for this client. Click &quot;+ New Visa&quot; to start one.
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-slate-100">
+                          {displayedVisas.map((app) => {
+                            const statusConf = STATUS_CONFIG[app.status] || STATUS_CONFIG['Upcoming'];
+                            const isCompletedVisa =
+                              app.status === 'Returned' || app.status === 'Rejected';
+
+                            return (
+                              <div
+                                key={app.id}
+                                className={`p-3.5 space-y-2.5 transition ${
+                                  isCompletedVisa ? 'bg-slate-50/60' : 'hover:bg-slate-50/50'
+                                }`}
+                              >
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                                  <div>
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <span className="font-mono text-xs font-bold text-sky-900 bg-sky-50 px-2 py-0.5 rounded border border-sky-200">
+                                        {app.application_id}
+                                      </span>
+                                      <span className="font-bold text-sm text-slate-900">
+                                        {app.visa_type_name}
+                                      </span>
+                                      {isCompletedVisa && !showCompletedInOverview && (
+                                        <span className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
+                                          Latest Completed Visa
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 mt-1 flex items-center gap-2 flex-wrap">
+                                      <span>
+                                        Officer:{' '}
+                                        <strong className="text-slate-700">
+                                          {app.assigned_user_name || 'Unassigned'}
+                                        </strong>
+                                      </span>
+                                      <span>•</span>
+                                      <span>Created {new Date(app.created_at).toLocaleDateString()}</span>
+                                      {app.delivery_date && (
+                                        <>
+                                          <span>•</span>
+                                          <span className="inline-flex items-center gap-1 font-semibold text-emerald-800 bg-emerald-50 px-2 py-0.2 rounded border border-emerald-200">
+                                            <Calendar className="w-3 h-3 text-emerald-700" />
+                                            {app.status === 'Upcoming' ? 'Scheduled:' : 'Delivery:'}{' '}
+                                            {app.delivery_date}
+                                          </span>
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
+                                    <span
+                                      className={`text-[11px] px-2.5 py-1 rounded-full border font-semibold flex items-center gap-1.5 ${statusConf.bgClass} ${statusConf.textClass} ${statusConf.borderClass}`}
+                                    >
+                                      <span className={`w-1.5 h-1.5 rounded-full ${statusConf.dotClass}`} />
+                                      {app.status}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenStatusModal(app.id)}
+                                      className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-lg text-xs font-semibold transition cursor-pointer"
+                                    >
+                                      Change Status
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {!app.delivery_date && app.status === 'Online Review Completed' && (
+                                  <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-lg text-xs flex items-center justify-between gap-2">
+                                    <span className="text-amber-950 flex items-center gap-1.5">
+                                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                      <span>
+                                        <strong>Delivery Date Missing:</strong> Schedule a delivery date for this completed online review.
+                                      </span>
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenStatusModal(app.id)}
+                                      className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-md text-[11px] font-bold shrink-0 cursor-pointer"
+                                    >
+                                      Set Date
+                                    </button>
+                                  </div>
+                                )}
+
+                                {app.notes && (
+                                  <p className="text-xs text-slate-600 bg-slate-50 px-3 py-2 rounded-lg border border-slate-100">
+                                    {app.notes}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 2. ACTIVE HOTEL STAYS & ROOM ASSIGNMENTS SECTION */}
+                  {(overviewActivityFilter === 'all' || overviewActivityFilter === 'hotel') && (
+                    <div className="rounded-xl border border-slate-200 overflow-hidden">
+                      <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Building2 className="w-4 h-4 text-teal-700" />
+                          <h3 className="font-bold text-xs text-slate-800 uppercase tracking-wider">
+                            Active Hotel Bookings ({activeHotels.length})
+                          </h3>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {allHotels.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('hotels')}
+                              className="text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer"
+                            >
+                              View All ({allHotels.length}) →
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setBookingModalOpen(true)}
+                            className="px-2.5 py-1 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Book Hotel</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {displayedHotels.length === 0 ? (
+                        <div className="p-4 text-center text-xs text-slate-400">
+                          No active hotel stay right now.{' '}
+                          {allHotels.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('hotels')}
+                              className="text-teal-700 font-semibold hover:underline cursor-pointer"
+                            >
+                              View {allHotels.length} past booking(s) →
+                            </button>
+                          ) : (
+                            'Click "+ Book Hotel" to assign a hotel room.'
+                          )}
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-slate-100">
+                          {displayedHotels.map((booking) => {
+                            const segments = getBookingStaySegments(booking);
+                            const guests = getBookingGuests(booking);
+                            const isMultiHotel = segments.length > 1;
+                            const totalNights = calculateStayNights(
+                              booking.check_in_date,
+                              booking.check_out_date
+                            );
+                            const parsedPrice = parseHotelPriceInput(getBookingPriceString(booking));
+
+                            return (
+                              <div
+                                key={booking.id}
+                                className="p-3.5 hover:bg-slate-50/50 transition space-y-2.5"
+                              >
+                                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+                                  <div>
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <span className="font-mono text-xs font-bold text-teal-800 bg-teal-50 px-2 py-0.5 rounded border border-teal-200">
+                                        {booking.booking_reference}
+                                      </span>
+                                      <span className="font-bold text-sm text-slate-900 flex items-center gap-1.5">
+                                        <Building2 className="w-3.5 h-3.5 text-teal-700" />
+                                        {booking.hotel_name}
+                                      </span>
+                                      <span
+                                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                          booking.status === 'Checked In'
+                                            ? 'bg-sky-50 text-sky-800 border-sky-200'
+                                            : booking.status === 'Confirmed'
+                                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                            : 'bg-slate-100 text-slate-700 border-slate-200'
+                                        }`}
+                                      >
+                                        {booking.status}
+                                      </span>
+                                      {guests.length > 1 && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-bold">
+                                          <Users className="w-3 h-3 text-teal-700" />
+                                          {guests.length} in Room
+                                        </span>
+                                      )}
+                                      {isMultiHotel && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold">
+                                          <ArrowRightLeft className="w-3 h-3 text-indigo-600" />
+                                          {segments.length} Hotels
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    <div className="text-[11px] text-slate-600 mt-1 flex items-center gap-2 flex-wrap">
+                                      <span className="flex items-center gap-1">
+                                        <BedDouble className="w-3.5 h-3.5 text-slate-400" />
+                                        <strong>{booking.room_type_name || 'Standard'}</strong>
+                                      </span>
+                                      <span>•</span>
+                                      <span className="font-mono font-semibold text-slate-800">
+                                        {booking.check_in_date} →{' '}
+                                        <strong className="text-amber-900">{booking.check_out_date}</strong>
+                                      </span>
+                                      <span>•</span>
+                                      <span className="font-bold text-teal-800">
+                                        {totalNights} {totalNights === 1 ? 'Night' : 'Nights'}
+                                      </span>
+                                      {parsedPrice.total !== null && (
+                                        <>
+                                          <span>•</span>
+                                          <span className="font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
+                                            Total: {parsedPrice.total.toLocaleString()}
+                                          </span>
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center gap-1.5 self-start shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedBookingForDetail(booking);
+                                        setOpenChangeHotelInProfile(true);
+                                        setBookingDetailModalOpen(true);
+                                      }}
+                                      className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-lg text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
+                                    >
+                                      <ArrowRightLeft className="w-3 h-3 text-indigo-600" />
+                                      <span>Change Hotel</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedBookingForDetail(booking);
+                                        setOpenChangeHotelInProfile(false);
+                                        setBookingDetailModalOpen(true);
+                                      }}
+                                      className="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer"
+                                    >
+                                      <Eye className="w-3 h-3 text-slate-500" />
+                                      <span>Details</span>
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {isMultiHotel && (
+                                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                    {segments.map((seg, sIdx) => (
+                                      <span
+                                        key={seg.id}
+                                        className="inline-flex items-center gap-1 text-[10px] bg-indigo-50/70 text-indigo-900 border border-indigo-200/80 px-2 py-0.5 rounded-md font-medium"
+                                      >
+                                        <strong className="text-indigo-700">#{sIdx + 1}</strong>{' '}
+                                        {seg.hotel_name} ({seg.check_in_date} → {seg.check_out_date})
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 3. ACTIVE / PENDING TASKS SECTION */}
+                  {(overviewActivityFilter === 'all' || overviewActivityFilter === 'task') && (
+                    <div className="rounded-xl border border-slate-200 overflow-hidden">
+                      <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <CheckSquare className="w-4 h-4 text-amber-700" />
+                          <h3 className="font-bold text-xs text-slate-800 uppercase tracking-wider">
+                            Pending Tasks & Action Items ({pendingTasks.length})
+                          </h3>
+                          {overdueTasks.length > 0 && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-800">
+                              {overdueTasks.length} Overdue
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {allTasks.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('tasks')}
+                              className="text-[11px] font-semibold text-sky-700 hover:underline cursor-pointer"
+                            >
+                              View All ({allTasks.length}) →
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onOpenNewTask(client.id, client.full_name)}
+                            className="px-2.5 py-1 bg-sky-700 hover:bg-sky-800 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add Task</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {displayedTasks.length === 0 ? (
+                        <div className="p-4 text-center text-xs text-slate-400">
+                          No pending tasks for {client.full_name}. Click &quot;+ Add Task&quot; to assign a task.
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-slate-100">
+                          {displayedTasks.map((task) => {
+                            const priorityBadge = getPriorityBadge(task.priority);
+                            const isCompleted = task.status === 'Completed';
+                            const isOverdue = !isCompleted && task.due_date && task.due_date < todayStr;
+                            const isDueToday = !isCompleted && task.due_date === todayStr;
+
+                            return (
+                              <div
+                                key={task.id}
+                                className={`p-3.5 flex items-center justify-between gap-3 transition ${
+                                  isCompleted
+                                    ? 'bg-slate-50/60 opacity-75'
+                                    : isOverdue
+                                    ? 'bg-rose-50/40 hover:bg-rose-50/70'
+                                    : 'hover:bg-slate-50'
+                                }`}
+                              >
+                                <div className="flex items-start gap-3 min-w-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleTask(task.id)}
+                                    title={isCompleted ? 'Mark as Pending' : 'Mark Task Completed'}
+                                    className={`w-5 h-5 mt-0.5 rounded border flex items-center justify-center shrink-0 transition cursor-pointer ${
+                                      isCompleted
+                                        ? 'bg-emerald-600 border-emerald-600 text-white'
+                                        : 'border-slate-300 hover:border-sky-600 bg-white'
+                                    }`}
+                                  >
+                                    {isCompleted && <CheckSquare className="w-3.5 h-3.5" />}
+                                  </button>
+
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <span
+                                        className={`font-semibold text-xs sm:text-sm ${
+                                          isCompleted ? 'line-through text-slate-400' : 'text-slate-900'
+                                        }`}
+                                      >
+                                        {task.title}
+                                      </span>
+                                      {isOverdue && (
+                                        <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-rose-100 text-rose-800 border border-rose-200">
+                                          Overdue
+                                        </span>
+                                      )}
+                                      {isDueToday && (
+                                        <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-200">
+                                          Due Today
+                                        </span>
+                                      )}
+                                      {task.is_delivery_task === 1 && (
+                                        <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
+                                          Delivery Task
+                                        </span>
+                                      )}
+                                    </div>
+                                    {task.description && (
+                                      <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">
+                                        {task.description}
+                                      </p>
+                                    )}
+                                    <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-1">
+                                      <span className={isOverdue ? 'text-rose-600 font-semibold' : ''}>
+                                        Due: {task.due_date}
+                                      </span>
+                                      <span>•</span>
+                                      <span>Assigned: {task.assigned_user_name || 'Staff'}</span>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <span
+                                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${priorityBadge.bg}`}
+                                >
+                                  {task.priority}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 4. ACTIVE FOLLOW-UP REMINDERS SECTION */}
+                  {(overviewActivityFilter === 'all' || overviewActivityFilter === 'followup') && (
+                    <div className="rounded-xl border border-slate-200 overflow-hidden">
+                      <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <MessageSquarePlus className="w-4 h-4 text-emerald-700" />
+                          <h3 className="font-bold text-xs text-slate-800 uppercase tracking-wider">
+                            Active Follow-up Reminders ({pendingFollowUps.length})
+                          </h3>
+                          {overdueFollowUps.length > 0 && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-800">
+                              {overdueFollowUps.length} Overdue
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {allFollowUps.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('followups')}
+                              className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                            >
+                              View All ({allFollowUps.length}) →
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setFollowUpModalOpen(true)}
+                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Set Follow-up</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {displayedFollowUps.length === 0 ? (
+                        <div className="p-4 text-center text-xs text-slate-400">
+                          No active follow-up reminders scheduled. Click &quot;+ Set Follow-up&quot; to schedule a check-in.
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-slate-100">
+                          {displayedFollowUps.map((f) => {
+                            const isCompleted = f.status === 'Completed';
+                            const waLink = getWhatsAppLink(
+                              client.phone || client.whatsapp,
+                              f.message_template
+                            );
+                            const isOverdue = !isCompleted && f.due_date && f.due_date < todayStr;
+
+                            return (
+                              <div
+                                key={f.id}
+                                className={`p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition ${
+                                  isCompleted
+                                    ? 'bg-slate-50/60 opacity-75'
+                                    : isOverdue
+                                    ? 'bg-rose-50/40 hover:bg-rose-50/70'
+                                    : 'hover:bg-slate-50'
+                                }`}
+                              >
+                                <div className="flex items-start gap-3 min-w-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleFollowUp(f)}
+                                    title={isCompleted ? 'Mark as Pending' : 'Mark Follow-up Completed'}
+                                    className={`w-5 h-5 mt-0.5 rounded-md border flex items-center justify-center shrink-0 transition cursor-pointer ${
+                                      isCompleted
+                                        ? 'bg-emerald-600 border-emerald-600 text-white'
+                                        : 'border-slate-300 hover:border-emerald-500 bg-white'
+                                    }`}
+                                  >
+                                    {isCompleted && <CheckCircle2 className="w-3.5 h-3.5" />}
+                                  </button>
+
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <span
+                                        className={`font-semibold text-xs sm:text-sm ${
+                                          isCompleted ? 'line-through text-slate-400' : 'text-slate-900'
+                                        }`}
+                                      >
+                                        {f.title}
+                                      </span>
+                                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                        {f.cadence}
+                                      </span>
+                                      <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                                        {f.channel}
+                                      </span>
+                                      <span
+                                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                          isCompleted
+                                            ? 'bg-slate-100 text-slate-600 border-slate-200'
+                                            : isOverdue
+                                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                            : 'bg-amber-50 text-amber-700 border-amber-200'
+                                        }`}
+                                      >
+                                        {isCompleted ? 'Completed' : isOverdue ? 'Overdue' : 'Active'}
+                                      </span>
+                                    </div>
+
+                                    {f.reason && (
+                                      <div className="text-xs text-slate-600">
+                                        <span className="font-medium text-slate-500">Reason: </span>
+                                        {f.reason}
+                                      </div>
+                                    )}
+
+                                    <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                                      <Calendar className="w-3 h-3 text-slate-400" />
+                                      <span>
+                                        Due:{' '}
+                                        <strong className={isOverdue ? 'text-rose-600' : 'text-slate-700'}>
+                                          {f.due_date}
+                                        </strong>
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                                  {waLink && !isCompleted && (
+                                    <a
+                                      href={waLink}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1 shadow-2xs transition"
+                                    >
+                                      <Send className="w-3 h-3" />
+                                      <span>WhatsApp</span>
+                                    </a>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <div>
-                  <h4 className="font-bold text-sm text-amber-950">
-                    Google Drive Client Repository
-                  </h4>
-                  <p className="text-xs text-amber-800">
-                    {client.google_drive_url
-                      ? 'Secure link to client photos, passports, flight bookings & invitation letters.'
-                      : 'No Google Drive folder URL linked yet.'}
-                  </p>
-                </div>
+              );
+            })()}
+
+            {/* Custom Profile Fields (Configured in Settings) */}
+            <div className="pt-4 border-t border-slate-100 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-bold text-sm text-slate-900 uppercase tracking-wide flex items-center gap-2">
+                  <Briefcase className="w-4 h-4 text-sky-700" />
+                  Custom Profile Attributes (Configured Fields)
+                </h2>
+                <span className="text-[11px] text-slate-400">
+                  Customizable by Super Admin
+                </span>
               </div>
 
-              {client.google_drive_url ? (
-                <a
-                  href={client.google_drive_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold shadow-xs flex items-center gap-1.5 transition shrink-0"
-                >
-                  <span>Open Drive</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
+              {client.custom_values.length === 0 ? (
+                <div className="p-5 text-center text-slate-400 text-xs border border-dashed border-slate-200 rounded-xl">
+                  No custom attribute values recorded for this client yet. Super Admin can manage custom fields under Settings → Client Fields.
+                </div>
               ) : (
-                <button
-                  onClick={() => setEditingClient(true)}
-                  className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold shadow-xs shrink-0"
-                >
-                  Link Folder
-                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {client.custom_values.map((cv) => (
+                    <div key={cv.field_id} className="p-3 bg-slate-50 rounded-xl border border-slate-100 space-y-1">
+                      <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
+                        {cv.field_label}
+                      </span>
+                      <span className="text-sm font-medium text-slate-900 block break-words">
+                        {cv.field_value || '—'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               )}
+
+              {/* Quick Google Drive Banner */}
+              <div className="p-4 bg-gradient-to-r from-amber-50 to-orange-50 rounded-xl border border-amber-200 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-lg bg-amber-500/20 text-amber-800 flex items-center justify-center shrink-0">
+                    <FolderOpen className="w-5 h-5 text-amber-700" />
+                  </div>
+                  <div>
+                    <h4 className="font-bold text-sm text-amber-950">
+                      Google Drive Client Repository
+                    </h4>
+                    <p className="text-xs text-amber-800">
+                      {client.google_drive_url
+                        ? 'Secure link to client photos, passports, flight bookings & invitation letters.'
+                        : 'No Google Drive folder URL linked yet.'}
+                    </p>
+                  </div>
+                </div>
+
+                {client.google_drive_url ? (
+                  <a
+                    href={client.google_drive_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold shadow-xs flex items-center gap-1.5 transition shrink-0"
+                  >
+                    <span>Open Drive</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                ) : (
+                  <button
+                    onClick={() => setEditingClient(true)}
+                    className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold shadow-xs shrink-0"
+                  >
+                    Link Folder
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

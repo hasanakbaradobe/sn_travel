@@ -587,52 +587,58 @@ export default function App() {
     }
   };
 
-  // Toggle task with instant optimistic local update & Return Status Warning Modal for collection tasks
-  const handleToggleTask = async (taskId: number) => {
-    const task = tasks.find((t) => t.id === taskId);
+  // Toggle task with instant optimistic local update & Return Status Warning Modal for collection/delivery tasks
+  const handleToggleTask = async (taskId: number, fallbackTask?: Task) => {
+    const task = tasks.find((t) => t.id === taskId) || fallbackTask;
     if (!task) return;
 
     const isFollowUpTask =
-      task.title.startsWith('[Follow-up]') ||
+      (task.title || '').startsWith('[Follow-up]') ||
       followUps.some((f) => Number(f.task_id) === Number(task.id));
 
     // Only genuine collection/delivery tasks interact with application Returned status
     const isCollectionOrDeliveryTask =
       !isFollowUpTask &&
-      (task.is_delivery_task === 1 ||
-        (task.application_id && /delivery|collection/i.test(task.title || '')) ||
-        /^Delivery\s*-/i.test(task.title || ''));
+      (Number(task.is_delivery_task) === 1 ||
+        /delivery|collection/i.test(task.title || ''));
 
     // If it's a follow-up task or standard non-delivery task, toggle directly without touching application status!
     if (!isCollectionOrDeliveryTask) {
-      executeToggleTask(taskId);
+      await executeToggleTask(taskId);
       return;
     }
 
-    // If task is currently Pending and being marked as Completed
+    // If delivery/collection task is currently Pending and being marked as Completed -> ALWAYS warn about going to Returned status
     if (task.status !== 'Completed') {
-      const linkedApp = task.application_id
-        ? applications.find((a) => a.id === task.application_id)
-        : applications.find((a) => a.client_id === task.client_id && (a.status === 'Pending Collection' || a.delivery_date));
+      const linkedApp =
+        (task.application_id ? applications.find((a) => a.id === task.application_id) : undefined) ||
+        applications.find(
+          (a) =>
+            a.client_id === task.client_id &&
+            (a.status === 'Pending Collection' || Boolean(a.delivery_date) || a.status !== 'Returned')
+        ) ||
+        applications.find((a) => a.client_id === task.client_id);
 
-      if (linkedApp) {
-        setReturnWarningState({
-          isOpen: true,
-          mode: 'mark_returned',
-          taskId: task.id,
-          appId: linkedApp.id,
-          clientName: linkedApp.client_name || task.client_name || 'Client',
-          applicationCode: linkedApp.application_id || task.application_code || `APP-#${linkedApp.id}`,
-          taskTitle: task.title,
-          dueDate: task.due_date,
-        });
-        return;
-      }
+      setReturnWarningState({
+        isOpen: true,
+        mode: 'mark_returned',
+        taskId: task.id,
+        appId: linkedApp?.id || task.application_id || undefined,
+        clientName: linkedApp?.client_name || task.client_name || 'Client',
+        applicationCode:
+          linkedApp?.application_id ||
+          task.application_code ||
+          (linkedApp ? `APP-#${linkedApp.id}` : task.application_id ? `APP-#${task.application_id}` : 'Visa Application'),
+        taskTitle: task.title,
+        dueDate: task.due_date,
+      });
+      return;
     } else {
-      // If task is currently Completed and being marked as Uncompleted (Pending)
-      const linkedApp = task.application_id
-        ? applications.find((a) => a.id === task.application_id)
-        : applications.find((a) => a.client_id === task.client_id && a.status === 'Returned');
+      // If delivery/collection task is currently Completed and being marked as Uncompleted (Pending)
+      const linkedApp =
+        (task.application_id ? applications.find((a) => a.id === task.application_id) : undefined) ||
+        applications.find((a) => a.client_id === task.client_id && a.status === 'Returned') ||
+        applications.find((a) => a.client_id === task.client_id);
 
       if (linkedApp && linkedApp.status === 'Returned') {
         let prevStatus: ApplicationStatus = 'Pending Collection';
@@ -664,7 +670,7 @@ export default function App() {
     }
 
     // Direct toggle for standard tasks
-    executeToggleTask(taskId);
+    await executeToggleTask(taskId);
   };
 
   const executeToggleTask = async (taskId: number, appIdToReturn?: number) => {
@@ -683,9 +689,11 @@ export default function App() {
         await api.updateApplicationStatus(appIdToReturn, 'Returned', undefined, 'Collection date task completed');
       }
       await api.updateTask(taskId, { status: newStatus });
+      setProfileRefreshKey((prev) => prev + 1);
       refreshAllData(true);
     } catch (err) {
       console.error(err);
+      setProfileRefreshKey((prev) => prev + 1);
       refreshAllData(true);
     }
   };
@@ -749,9 +757,11 @@ export default function App() {
           targetStatus: targetStatus,
         });
         setReturnWarningState(null);
+        setProfileRefreshKey((prev) => prev + 1);
         refreshAllData(true);
       } catch (err) {
         console.error('Failed to revert collection task & application status:', err);
+        setProfileRefreshKey((prev) => prev + 1);
         refreshAllData(true);
       } finally {
         setReturnWarningLoading(false);
@@ -806,9 +816,11 @@ export default function App() {
           mode: 'returned',
         });
         setReturnWarningState(null);
+        setProfileRefreshKey((prev) => prev + 1);
         refreshAllData(true);
       } catch (err) {
         console.error('Failed to complete collection task & return application:', err);
+        setProfileRefreshKey((prev) => prev + 1);
         refreshAllData(true);
       } finally {
         setReturnWarningLoading(false);
@@ -1032,6 +1044,7 @@ export default function App() {
                   onOpenNewApplication={(cid, cname) => handleOpenNewAppForClient(cid, cname)}
                   onOpenNewTask={(cid, cname) => handleOpenNewTaskForClient(cid, cname)}
                   onOpenStatusModal={handleOpenStatusModal}
+                  onToggleTask={handleToggleTask}
                   onClientDeleted={() => {
                     setSelectedClientId(null);
                     refreshAllData(true);
