@@ -118,6 +118,7 @@ export interface VisaType {
   name: string;
   description?: string | null;
   is_active: number;
+  display_order?: number;
   created_at?: string;
 }
 

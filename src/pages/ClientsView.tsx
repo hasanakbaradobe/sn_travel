@@ -191,7 +191,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   };
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-5 sm:space-y-6 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-5 sm:space-y-6 max-w-[1600px] mx-auto">
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 pb-2 border-b border-slate-200">
         <div>
@@ -227,22 +227,22 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       </div>
 
       {/* Search & Filter Bar */}
-      <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
-        <div className="relative w-full md:max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+      <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row gap-3.5 items-center justify-between">
+        <div className="relative w-full md:max-w-lg">
+          <Search className="w-4.5 h-4.5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={localSearch}
             onChange={(e) => setLocalSearch(e.target.value)}
             placeholder="Search by name, passport number, Client ID..."
-            className="w-full pl-9 pr-4 py-2 sm:py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+            className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm sm:text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
           />
         </div>
 
-        <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full md:w-auto justify-end">
+        <div className="grid grid-cols-2 sm:flex items-center gap-2.5 w-full md:w-auto justify-end">
           {/* Sort Order Dropdown (especially helpful on Mobile) */}
           <div className="flex items-center gap-1.5">
-            <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 hidden sm:inline shrink-0" />
+            <ArrowUpDown className="w-4 h-4 text-slate-400 hidden sm:inline shrink-0" />
             <select
               value={`${sortField}-${sortAsc ? 'asc' : 'desc'}`}
               onChange={(e) => {
@@ -251,7 +251,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                 setSortAsc(dir === 'asc');
               }}
               aria-label="Sort clients"
-              className="w-full sm:w-auto px-2.5 py-2 sm:py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none"
+              className="w-full sm:w-auto px-3 py-2.5 sm:py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium text-slate-700 focus:outline-none"
             >
               <option value="id-desc">Sort: Client ID (Largest First)</option>
               <option value="id-asc">Sort: Client ID (Smallest First)</option>
@@ -264,12 +264,12 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
 
           {/* Country Filter */}
           <div className="flex items-center gap-1.5">
-            <Filter className="w-3.5 h-3.5 text-slate-400 hidden sm:inline shrink-0" />
+            <Filter className="w-4 h-4 text-slate-400 hidden sm:inline shrink-0" />
             <select
               value={selectedCountry}
               onChange={(e) => setSelectedCountry(e.target.value)}
               aria-label="Filter by country"
-              className="w-full sm:w-auto px-2.5 py-2 sm:py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none"
+              className="w-full sm:w-auto px-3 py-2.5 sm:py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium text-slate-700 focus:outline-none"
             >
               <option value="ALL">All Countries ({clients.length})</option>
               {countries.map((c) => (
@@ -283,7 +283,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       </div>
 
       {/* Clients Directory Container */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
         {/* Mobile Card View (< 768px) */}
         <div className="md:hidden divide-y divide-slate-100">
           {loading && clients.length === 0 ? (
@@ -466,41 +466,41 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
 
         {/* Desktop Table View (>= 768px) */}
         <div className="hidden md:block overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase tracking-wider">
+          <table className="w-full text-left text-xs sm:text-sm">
+            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase tracking-wider text-xs">
               <tr>
                 <th
                   onClick={() => toggleSort('id')}
-                  className="py-3 px-4 cursor-pointer hover:bg-slate-100 transition whitespace-nowrap"
+                  className="py-3.5 px-4 cursor-pointer hover:bg-slate-100 transition whitespace-nowrap"
                 >
                   <div className="flex items-center gap-1">
-                    <span>Client ID</span>
-                    <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                    <span>ID</span>
+                    <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
                   </div>
                 </th>
                 <th
                   onClick={() => toggleSort('name')}
-                  className="py-3 px-4 cursor-pointer hover:bg-slate-100 transition"
+                  className="py-3.5 px-4 cursor-pointer hover:bg-slate-100 transition"
                 >
                   <div className="flex items-center gap-1">
                     <span>Full Name</span>
-                    <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                    <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
                   </div>
                 </th>
-                <th className="py-3 px-4 whitespace-nowrap">Passport Number</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Passport</th>
                 <th
                   onClick={() => toggleSort('country')}
-                  className="py-3 px-4 cursor-pointer hover:bg-slate-100 transition whitespace-nowrap"
+                  className="py-3.5 px-4 cursor-pointer hover:bg-slate-100 transition whitespace-nowrap"
                 >
                   <div className="flex items-center gap-1">
                     <span>Country</span>
-                    <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                    <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
                   </div>
                 </th>
-                <th className="py-3 px-4 whitespace-nowrap">Active Visa Application</th>
-                <th className="py-3 px-4 whitespace-nowrap">Current Status</th>
-                <th className="py-3 px-4 whitespace-nowrap">Next Action / Task</th>
-                <th className="py-3 px-4 text-right">Drive / Action</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Active Visa</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Current Status</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Task</th>
+                <th className="py-3.5 px-4 text-right">Drive / Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -530,13 +530,13 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                       className="hover:bg-slate-50/90 transition cursor-pointer group"
                     >
                       {/* Client ID */}
-                      <td className="py-3 px-4 font-mono font-semibold text-slate-600 whitespace-nowrap">
+                      <td className="py-4 px-4 font-mono font-semibold text-slate-600 whitespace-nowrap text-xs sm:text-sm">
                         {client.client_id}
                       </td>
 
                       {/* Full Name & Big Photo Preview */}
-                      <td className="py-3.5 px-4 font-semibold text-slate-900 group-hover:text-sky-700 transition">
-                        <div className="flex items-center gap-3">
+                      <td className="py-4 px-4 font-semibold text-slate-900 group-hover:text-sky-700 transition">
+                        <div className="flex items-center gap-3.5">
                           <ClientAvatar
                             name={client.full_name}
                             photoUrl={client.photo_url}
@@ -545,12 +545,43 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                             className="shadow-sm ring-2 ring-slate-200/80 hover:ring-sky-500 transition shrink-0"
                           />
                           <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-bold text-sm text-slate-900 group-hover:text-sky-800 transition truncate">
-                                {client.full_name}
+                            <div className="flex items-start gap-1.5 flex-wrap">
+                              <span
+                                title={client.full_name}
+                                className="font-bold text-sm sm:text-[15px] text-slate-900 group-hover:text-sky-800 transition leading-snug block"
+                              >
+                                {(() => {
+                                  const words = (client.full_name || 'Client').trim().split(/\s+/);
+                                  if (words.length <= 1) {
+                                    return <span className="block truncate max-w-[200px]">{words[0]}</span>;
+                                  }
+                                  const firstTwo = `${words[0]} ${words[1]}`;
+                                  const isFirstTwoTooLong = firstTwo.length > 16 || words[0].length > 11;
+                                  const firstLineWordCount = isFirstTwoTooLong ? 1 : 2;
+                                  const line1 = words.slice(0, firstLineWordCount).join(' ');
+                                  const restWords = words.slice(firstLineWordCount);
+
+                                  if (restWords.length === 0) {
+                                    return <span className="block truncate max-w-[200px]">{line1}</span>;
+                                  }
+
+                                  const line2 =
+                                    restWords.length > 2
+                                      ? `${restWords.slice(0, 2).join(' ')}…`
+                                      : restWords.join(' ');
+
+                                  return (
+                                    <>
+                                      <span className="block truncate max-w-[200px]">{line1}</span>
+                                      <span className="block text-xs sm:text-[13px] text-slate-700 group-hover:text-sky-800 truncate max-w-[200px]">
+                                        {line2}
+                                      </span>
+                                    </>
+                                  );
+                                })()}
                               </span>
                               {client.application_count && client.application_count > 1 ? (
-                                <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded font-normal shrink-0">
+                                <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded font-normal shrink-0 mt-0.5">
                                   {client.application_count} apps
                                 </span>
                               ) : null}
@@ -566,7 +597,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                       </td>
 
                       {/* Passport */}
-                      <td className="py-3 px-4 font-mono font-medium text-slate-700 whitespace-nowrap">
+                      <td className="py-4 px-4 font-mono font-medium text-slate-700 whitespace-nowrap text-xs sm:text-sm">
                         <div className="flex items-center gap-1.5">
                           <span>{client.passport_number}</span>
                           {client.passport_number && (
@@ -587,31 +618,31 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                       </td>
 
                       {/* Country */}
-                      <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
+                      <td className="py-4 px-4 text-slate-700 whitespace-nowrap text-xs sm:text-sm">
                         {client.country}
                       </td>
 
                       {/* Active Visa Application */}
-                      <td className="py-3 px-4 text-slate-800">
+                      <td className="py-4 px-4 text-slate-800">
                         {activeApp ? (
                           <div>
-                            <span className="font-medium text-slate-900 block truncate max-w-[180px]">
+                            <span className="font-medium text-slate-900 block truncate max-w-[200px] text-xs sm:text-sm">
                               {activeApp.visa_type || 'China Visa'}
                             </span>
-                            <span className="text-[11px] font-mono text-slate-400">
+                            <span className="text-xs font-mono text-slate-400">
                               {activeApp.application_id}
                             </span>
                           </div>
                         ) : (
-                          <span className="text-slate-400 italic">No active case</span>
+                          <span className="text-slate-400 italic text-xs">No active case</span>
                         )}
                       </td>
 
                       {/* Current Status */}
-                      <td className="py-3 px-4 whitespace-nowrap">
+                      <td className="py-4 px-4 whitespace-nowrap">
                         {statusConf ? (
                           <span
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold ${statusConf.bgClass} ${statusConf.textClass} ${statusConf.borderClass}`}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-semibold ${statusConf.bgClass} ${statusConf.textClass} ${statusConf.borderClass}`}
                           >
                             <span className={`w-1.5 h-1.5 rounded-full ${statusConf.dotClass}`} />
                             {activeApp?.status}
@@ -622,27 +653,27 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                       </td>
 
                       {/* Next Task */}
-                      <td className="py-3 px-4">
+                      <td className="py-4 px-4">
                         {activeApp?.status === 'Online Review Completed' && !activeApp.delivery_date ? (
                           <div
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 font-bold text-[11px]"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 font-bold text-xs"
                             title="Online Review Completed without a scheduled Delivery Date"
                           >
                             <AlertTriangle className="w-3.5 h-3.5 text-amber-600 animate-pulse shrink-0" />
                             <span>Delivery Date Not Set</span>
                           </div>
                         ) : nextTask ? (
-                          <div className="max-w-[200px]">
-                            <span className="font-medium text-slate-800 truncate block">
+                          <div className="max-w-[220px]">
+                            <span className="font-medium text-slate-800 truncate block text-xs sm:text-sm">
                               {nextTask.title}
                             </span>
-                            <div className="flex items-center gap-1 text-[10px] text-slate-500 mt-0.5">
+                            <div className="flex items-center gap-1 text-[11px] text-slate-500 mt-0.5">
                               <Calendar className="w-3 h-3 text-slate-400" />
                               <span>{nextTask.due_date}</span>
                             </div>
                           </div>
                         ) : (
-                          <span className="text-slate-400 text-[11px]">—</span>
+                          <span className="text-slate-400 text-xs">—</span>
                         )}
                       </td>
 

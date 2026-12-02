@@ -43,6 +43,7 @@ import {
   MessageSquare,
   Receipt,
   Upload,
+  GripVertical,
 } from 'lucide-react';
 import { api } from '../services/api';
 import {
@@ -169,6 +170,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [visaTypes, setVisaTypes] = useState<VisaType[]>([]);
   const [newVisaName, setNewVisaName] = useState('');
   const [newVisaDesc, setNewVisaDesc] = useState('');
+  const [editingVisaType, setEditingVisaType] = useState<VisaType | null>(null);
+  const [editVisaName, setEditVisaName] = useState('');
+  const [editVisaDesc, setEditVisaDesc] = useState('');
+  const [savingVisaType, setSavingVisaType] = useState(false);
+  const [reorderingVisaTypes, setReorderingVisaTypes] = useState(false);
+  const [draggedVisaTypeId, setDraggedVisaTypeId] = useState<number | null>(null);
+  const [dragOverVisaTypeId, setDragOverVisaTypeId] = useState<number | null>(null);
 
   // Countries State
   const [countries, setCountries] = useState<Country[]>([]);
@@ -703,10 +711,129 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setNewVisaName('');
       setNewVisaDesc('');
       showFeedback('Visa category added');
-      loadData();
+      await loadData();
+      if (onDataPurged) onDataPurged();
     } catch (err: any) {
-      console.error(err);
+      showFeedback(err.message || 'Failed to add visa category');
     }
+  };
+
+  const handleStartEditVisaType = (vt: VisaType) => {
+    setEditingVisaType(vt);
+    setEditVisaName(vt.name);
+    setEditVisaDesc(vt.description || '');
+  };
+
+  const handleCancelEditVisaType = () => {
+    setEditingVisaType(null);
+    setEditVisaName('');
+    setEditVisaDesc('');
+  };
+
+  const handleUpdateVisaType = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingVisaType || !editVisaName.trim()) return;
+    setSavingVisaType(true);
+    try {
+      const updated = await api.updateVisaType(editingVisaType.id, {
+        name: editVisaName.trim(),
+        description: editVisaDesc.trim() || null,
+      });
+      setVisaTypes((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setEditingVisaType(null);
+      showFeedback(`Updated visa category "${updated.name}"`);
+      if (onDataPurged) onDataPurged();
+    } catch (err: any) {
+      showFeedback(err.message || 'Failed to update visa category');
+    } finally {
+      setSavingVisaType(false);
+    }
+  };
+
+  const handleToggleVisaTypeActive = async (vt: VisaType) => {
+    try {
+      const nextActive = vt.is_active === 1 ? 0 : 1;
+      const updated = await api.updateVisaType(vt.id, {
+        is_active: nextActive,
+      });
+      setVisaTypes((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      showFeedback(`"${updated.name}" ${nextActive === 1 ? 'enabled' : 'hidden from new applications'}`);
+      if (onDataPurged) onDataPurged();
+    } catch (err: any) {
+      showFeedback(err.message || 'Failed to toggle visa category status');
+    }
+  };
+
+  const handleReorderVisaTypesList = async (newOrderedList: VisaType[], feedbackLabel?: string) => {
+    const normalized = newOrderedList.map((vt, idx) => ({
+      ...vt,
+      display_order: idx + 1,
+    }));
+    setVisaTypes(normalized);
+    setReorderingVisaTypes(true);
+    try {
+      const savedList = await api.reorderVisaTypes(normalized.map((vt) => vt.id));
+      if (Array.isArray(savedList)) {
+        setVisaTypes(savedList);
+      }
+      if (feedbackLabel) {
+        showFeedback(feedbackLabel);
+      }
+      if (onDataPurged) onDataPurged();
+    } catch (err: any) {
+      showFeedback(err.message || 'Failed to save visa type order');
+      await loadData();
+    } finally {
+      setReorderingVisaTypes(false);
+    }
+  };
+
+  const handleMoveVisaType = async (index: number, direction: 'up' | 'down') => {
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= visaTypes.length) return;
+    const updated = [...visaTypes];
+    const [moved] = updated.splice(index, 1);
+    updated.splice(targetIndex, 0, moved);
+    await handleReorderVisaTypesList(
+      updated,
+      `Moved "${moved.name}" to position #${targetIndex + 1}`
+    );
+  };
+
+  const handleMoveVisaTypeToPosition = async (visaTypeId: number, newOneBasedPos: number) => {
+    const currentIndex = visaTypes.findIndex((v) => v.id === visaTypeId);
+    if (currentIndex === -1) return;
+    const targetIndex = Math.max(0, Math.min(visaTypes.length - 1, newOneBasedPos - 1));
+    if (currentIndex === targetIndex) return;
+    const updated = [...visaTypes];
+    const [moved] = updated.splice(currentIndex, 1);
+    updated.splice(targetIndex, 0, moved);
+    await handleReorderVisaTypesList(
+      updated,
+      targetIndex === 0
+        ? `"${moved.name}" is now #1 First in the Visa Types list`
+        : `Moved "${moved.name}" to position #${targetIndex + 1}`
+    );
+  };
+
+  const handleDropVisaType = async (targetId: number) => {
+    setDragOverVisaTypeId(null);
+    if (draggedVisaTypeId === null || draggedVisaTypeId === targetId) {
+      setDraggedVisaTypeId(null);
+      return;
+    }
+    const fromIdx = visaTypes.findIndex((v) => v.id === draggedVisaTypeId);
+    const toIdx = visaTypes.findIndex((v) => v.id === targetId);
+    setDraggedVisaTypeId(null);
+    if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
+
+    const updated = [...visaTypes];
+    const [moved] = updated.splice(fromIdx, 1);
+    updated.splice(toIdx, 0, moved);
+    await handleReorderVisaTypesList(
+      updated,
+      `Moved "${moved.name}" to position #${toIdx + 1}`
+    );
   };
 
   const handleCreateCountry = async (e: React.FormEvent) => {
@@ -1010,6 +1137,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       } else if (deleteTarget.type === 'visatype') {
         await api.deleteVisaType(deleteTarget.id);
         showFeedback('Visa category removed');
+        if (onDataPurged) onDataPurged();
       } else if (deleteTarget.type === 'country') {
         await api.deleteCountry(deleteTarget.id);
         showFeedback('Country removed from list');
@@ -1028,7 +1156,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setDeleteTarget(null);
       loadData();
     } catch (err: any) {
-      console.error(err);
+      showFeedback(err.message || 'Failed to delete item');
       setDeleteTarget(null);
     } finally {
       setDeletingItem(false);
@@ -1609,57 +1737,316 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* Tab: Visa Types */}
       {activeTab === 'visatypes' && (
         <div className="space-y-4">
-          {isSuperAdmin && (
-            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-              <h3 className="font-bold text-sm text-slate-900 mb-3">Add China Visa Category</h3>
-              <form onSubmit={handleAddVisaType} className="flex flex-col sm:flex-row gap-3">
-                <input
-                  type="text"
-                  required
-                  value={newVisaName}
-                  onChange={(e) => setNewVisaName(e.target.value)}
-                  placeholder="Visa Category Name (e.g. S1 - Private Visit)"
-                  className="flex-1 px-3.5 py-2 border rounded-lg text-sm text-slate-900"
-                />
-                <input
-                  type="text"
-                  value={newVisaDesc}
-                  onChange={(e) => setNewVisaDesc(e.target.value)}
-                  placeholder="Description..."
-                  className="flex-1 px-3.5 py-2 border rounded-lg text-sm text-slate-900"
-                />
-                <button
-                  type="submit"
-                  className="px-5 py-2 bg-sky-700 hover:bg-sky-800 text-white rounded-lg text-xs font-semibold shrink-0"
-                >
-                  Add Visa Type
-                </button>
-              </form>
+          {/* Add China Visa Category Card */}
+          <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 mb-3">
+              <div>
+                <h3 className="font-bold text-sm text-slate-900">Add China Visa Category</h3>
+                <p className="text-xs text-slate-500">
+                  Create new visa categories and customize their display order for staff application forms.
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-sky-700 bg-sky-50 border border-sky-200 px-2.5 py-1 rounded-lg self-start sm:self-auto">
+                <Layers className="w-3.5 h-3.5" />
+                {visaTypes.filter((v) => v.is_active === 1).length} Active / {visaTypes.length} Total
+              </span>
             </div>
-          )}
+            <form onSubmit={handleAddVisaType} className="flex flex-col sm:flex-row gap-3">
+              <input
+                type="text"
+                required
+                value={newVisaName}
+                onChange={(e) => setNewVisaName(e.target.value)}
+                placeholder="Visa Category Name (e.g. L - Tourist Visa, M - Business Visa)"
+                className="flex-1 px-3.5 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+              />
+              <input
+                type="text"
+                value={newVisaDesc}
+                onChange={(e) => setNewVisaDesc(e.target.value)}
+                placeholder="Description (e.g. Tourism and family/friend visits to China)..."
+                className="flex-1 px-3.5 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+              />
+              <button
+                type="submit"
+                className="px-5 py-2 bg-sky-700 hover:bg-sky-800 text-white rounded-lg text-xs font-semibold shrink-0 flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Visa Type</span>
+              </button>
+            </form>
+          </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xs divide-y divide-slate-100 overflow-hidden">
-            {visaTypes.map((vt) => (
-              <div key={vt.id} className="p-4 flex items-center justify-between gap-3">
-                <div>
-                  <h4 className="font-bold text-sm text-slate-900">{vt.name}</h4>
-                  <p className="text-xs text-slate-500 mt-0.5">{vt.description || 'No description provided'}</p>
-                </div>
-                {isSuperAdmin && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setDeleteTarget({ type: 'visatype', id: vt.id, name: vt.name });
-                    }}
-                    className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg transition"
-                    title="Delete Visa Type"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+          {/* Visa Types Editable & Rearrangeable List */}
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-xs text-slate-800 uppercase tracking-wider">
+                  China Visa Categories & Display Order ({visaTypes.length})
+                </span>
+                {reorderingVisaTypes && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-md">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    Saving order...
+                  </span>
                 )}
               </div>
-            ))}
+              <p className="text-[11px] text-slate-500">
+                Drag rows, click <span className="font-semibold text-slate-700">Up / Down</span> arrows, or pick a <span className="font-semibold text-slate-700">#Position</span> to rearrange list order
+              </p>
+            </div>
+
+            {visaTypes.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-400">
+                No China Visa categories configured yet. Add your first visa category above.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {visaTypes.map((vt, idx) => {
+                  const isEditingThis = editingVisaType?.id === vt.id;
+                  const isDragged = draggedVisaTypeId === vt.id;
+                  const isDragOver = dragOverVisaTypeId === vt.id && draggedVisaTypeId !== vt.id;
+
+                  return (
+                    <div
+                      key={vt.id}
+                      draggable={!isEditingThis && !reorderingVisaTypes}
+                      onDragStart={() => setDraggedVisaTypeId(vt.id)}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        if (dragOverVisaTypeId !== vt.id) {
+                          setDragOverVisaTypeId(vt.id);
+                        }
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverVisaTypeId === vt.id) {
+                          setDragOverVisaTypeId(null);
+                        }
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        handleDropVisaType(vt.id);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedVisaTypeId(null);
+                        setDragOverVisaTypeId(null);
+                      }}
+                      className={`p-3.5 sm:p-4 transition ${
+                        isEditingThis
+                          ? 'bg-sky-50/70'
+                          : isDragOver
+                          ? 'bg-sky-50 border-t-2 border-t-sky-500'
+                          : isDragged
+                          ? 'opacity-50 bg-slate-50'
+                          : vt.is_active === 0
+                          ? 'bg-slate-50/60 opacity-75'
+                          : 'hover:bg-slate-50/80'
+                      }`}
+                    >
+                      {isEditingThis ? (
+                        <form onSubmit={handleUpdateVisaType} className="space-y-3">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-sky-900 uppercase tracking-wider flex items-center gap-1.5">
+                              <Edit2 className="w-3.5 h-3.5 text-sky-700" />
+                              Editing Position #{idx + 1}: {vt.name}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleCancelEditVisaType}
+                              className="text-xs font-medium text-slate-500 hover:text-slate-800 px-2 py-1 rounded hover:bg-slate-200/60 transition cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                            <div className="sm:col-span-5">
+                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Visa Category Name *
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                autoFocus
+                                value={editVisaName}
+                                onChange={(e) => setEditVisaName(e.target.value)}
+                                placeholder="e.g. L - Tourist Visa"
+                                className="w-full px-3 py-2 bg-white border border-sky-300 rounded-lg text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+                              />
+                            </div>
+                            <div className="sm:col-span-7">
+                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Description / Purpose
+                              </label>
+                              <input
+                                type="text"
+                                value={editVisaDesc}
+                                onChange={(e) => setEditVisaDesc(e.target.value)}
+                                placeholder="Describe who this visa category applies to..."
+                                className="w-full px-3 py-2 bg-white border border-sky-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-end gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={handleCancelEditVisaType}
+                              className="px-3.5 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={savingVisaType || !editVisaName.trim()}
+                              className="px-4 py-1.5 bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                            >
+                              {savingVisaType ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5" />
+                              )}
+                              <span>Save Changes</span>
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          {/* Left: Drag Handle + Rearrangement Controls + Visa Name & Description */}
+                          <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+                            {/* Drag handle & Up/Down + Position Selector */}
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <div
+                                className="p-1 text-slate-400 hover:text-slate-600 cursor-grab active:cursor-grabbing rounded hover:bg-slate-100"
+                                title="Drag to rearrange visa category"
+                              >
+                                <GripVertical className="w-4 h-4" />
+                              </div>
+
+                              {/* Direct Position Dropdown (#1, #2, ...) */}
+                              <select
+                                aria-label={`Position for ${vt.name}`}
+                                value={idx + 1}
+                                disabled={reorderingVisaTypes}
+                                onChange={(e) => handleMoveVisaTypeToPosition(vt.id, Number(e.target.value))}
+                                title="Jump directly to position"
+                                className={`text-xs font-bold rounded-lg px-2 py-1 border transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-500/20 ${
+                                  idx === 0
+                                    ? 'bg-sky-50 text-sky-800 border-sky-200'
+                                    : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200/70'
+                                }`}
+                              >
+                                {visaTypes.map((_, posIdx) => (
+                                  <option key={posIdx + 1} value={posIdx + 1}>
+                                    #{posIdx + 1}{posIdx === 0 ? ' (Top)' : ''}
+                                  </option>
+                                ))}
+                              </select>
+
+                              {/* Up / Down Buttons */}
+                              <div className="flex items-center bg-slate-100 rounded-lg p-0.5 border border-slate-200">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0 || reorderingVisaTypes}
+                                  onClick={() => handleMoveVisaType(idx, 'up')}
+                                  className="p-1 text-slate-600 hover:text-sky-700 hover:bg-white rounded-md disabled:opacity-30 disabled:hover:bg-transparent transition cursor-pointer"
+                                  title="Move Up"
+                                >
+                                  <ArrowUp className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === visaTypes.length - 1 || reorderingVisaTypes}
+                                  onClick={() => handleMoveVisaType(idx, 'down')}
+                                  className="p-1 text-slate-600 hover:text-sky-700 hover:bg-white rounded-md disabled:opacity-30 disabled:hover:bg-transparent transition cursor-pointer"
+                                  title="Move Down"
+                                >
+                                  <ArrowDown className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Name & Description */}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h4
+                                  onClick={() => handleStartEditVisaType(vt)}
+                                  className="font-bold text-sm text-slate-900 hover:text-sky-700 cursor-pointer transition"
+                                  title="Click to edit visa category"
+                                >
+                                  {vt.name}
+                                </h4>
+                                {idx === 0 && (
+                                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-sky-100 text-sky-800 border border-sky-200">
+                                    Default First
+                                  </span>
+                                )}
+                                {vt.is_active === 0 && (
+                                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-slate-200 text-slate-600">
+                                    Hidden
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-slate-500 mt-0.5 truncate">
+                                {vt.description || 'No description provided'}
+                              </p>
+                            </div>
+                          </div>
+
+                          {/* Right: Active Toggle + Edit + Delete Buttons */}
+                          <div className="flex items-center justify-end gap-2 shrink-0 self-end sm:self-center">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleVisaTypeActive(vt)}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                                vt.is_active === 1
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                  : 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
+                              }`}
+                              title={vt.is_active === 1 ? 'Active in dropdowns (Click to hide)' : 'Hidden from dropdowns (Click to enable)'}
+                            >
+                              {vt.is_active === 1 ? (
+                                <>
+                                  <ToggleRight className="w-4 h-4 text-emerald-600" />
+                                  <span>Active</span>
+                                </>
+                              ) : (
+                                <>
+                                  <ToggleLeft className="w-4 h-4 text-slate-400" />
+                                  <span>Inactive</span>
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditVisaType(vt)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition cursor-pointer"
+                              title="Edit Visa Type"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                              <span>Edit</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDeleteTarget({ type: 'visatype', id: vt.id, name: vt.name });
+                              }}
+                              className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition cursor-pointer"
+                              title="Delete Visa Type"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}

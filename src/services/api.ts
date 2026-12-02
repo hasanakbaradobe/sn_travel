@@ -762,6 +762,13 @@ class ApiService {
     });
   }
 
+  async reorderVisaTypes(orderedIds: number[]): Promise<VisaType[]> {
+    return this.request<VisaType[]>('/visa-types/reorder', {
+      method: 'PUT',
+      body: JSON.stringify({ ordered_ids: orderedIds }),
+    });
+  }
+
   // Countries
   async getCountries(activeOnly = false): Promise<Country[]> {
     return this.request<Country[]>(`/countries${activeOnly ? '?active_only=true' : ''}`);

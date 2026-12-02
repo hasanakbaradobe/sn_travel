@@ -1180,7 +1180,7 @@ apiRouter.delete('/custom-fields/:id', requireSuperAdmin, async (req: Request, r
 });
 
 // --------------------------------------------------------------------------
-// Visa Types Endpoints (Super Admin)
+// Visa Types Endpoints (Admin & Super Admin)
 // --------------------------------------------------------------------------
 apiRouter.get('/visa-types', (req: Request, res: Response) => {
   const { active_only } = req.query;
@@ -1193,20 +1193,35 @@ apiRouter.get('/visa-types', (req: Request, res: Response) => {
   return res.json(list);
 });
 
-apiRouter.post('/visa-types', requireSuperAdmin, async (req: Request, res: Response) => {
+apiRouter.post('/visa-types', requireAdminOrSuperAdmin, async (req: Request, res: Response) => {
   const currentUser = (req as any).user;
 
   const { name, description } = req.body;
-  if (!name) {
+  if (!name || !String(name).trim()) {
     return res.status(400).json({ error: 'Visa type name is required' });
   }
 
-  const vt = await dbService.createVisaType({ name, description }, currentUser.id);
+  const vt = await dbService.createVisaType(
+    { name: String(name).trim(), description: description ? String(description).trim() : null },
+    currentUser.id
+  );
   invalidateReferenceCache('visa_types_');
   return res.status(201).json(vt);
 });
 
-apiRouter.put('/visa-types/:id', requireSuperAdmin, async (req: Request, res: Response) => {
+apiRouter.put('/visa-types/reorder', requireAdminOrSuperAdmin, async (req: Request, res: Response) => {
+  const currentUser = (req as any).user;
+  const { ordered_ids } = req.body;
+  if (!Array.isArray(ordered_ids) || ordered_ids.length === 0) {
+    return res.status(400).json({ error: 'ordered_ids array is required' });
+  }
+  const cleanIds = ordered_ids.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0);
+  const reordered = await dbService.reorderVisaTypes(cleanIds, currentUser.id);
+  invalidateReferenceCache('visa_types_');
+  return res.json(reordered);
+});
+
+apiRouter.put('/visa-types/:id', requireAdminOrSuperAdmin, async (req: Request, res: Response) => {
   const currentUser = (req as any).user;
 
   const id = parsePositiveId(req.params.id);
@@ -1221,7 +1236,7 @@ apiRouter.put('/visa-types/:id', requireSuperAdmin, async (req: Request, res: Re
   return res.json(updated);
 });
 
-apiRouter.delete('/visa-types/:id', requireSuperAdmin, async (req: Request, res: Response) => {
+apiRouter.delete('/visa-types/:id', requireAdminOrSuperAdmin, async (req: Request, res: Response) => {
   const currentUser = (req as any).user;
 
   const id = parsePositiveId(req.params.id);

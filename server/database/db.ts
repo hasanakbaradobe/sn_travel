@@ -97,9 +97,9 @@ async function probeMySQLConnection(force = false): Promise<boolean> {
 async function ensureMySQLSchemaOnce(): Promise<void> {
   if (!pool || !isConnectedToMySQL || schemaInitialized) return;
 
-  // Fast-path skip if schema_migrations_v2 was already loaded in Phase 1 settings
+  // Fast-path skip if schema_migrations_v4 was already loaded in Phase 1 settings
   const alreadyMigrated = (store?.settings || []).some(
-    (s: any) => s.setting_key === 'schema_migrations_v2' && String(s.setting_value) === '1'
+    (s: any) => s.setting_key === 'schema_migrations_v4' && String(s.setting_value) === '1'
   );
   if (alreadyMigrated) {
     schemaInitialized = true;
@@ -268,7 +268,7 @@ async function ensureMySQLSchemaOnce(): Promise<void> {
             conn.query("SELECT setting_value FROM settings WHERE setting_key = 'default_currency_myr_set' LIMIT 1").catch(() => [[]]),
           ]);
 
-          // Ensure new signature columns exist on existing MySQL invoice_settings table and price_details on hotel_bookings
+          // Ensure new signature columns exist on existing MySQL invoice_settings table, price_details on hotel_bookings, and display_order on visa_types
           await Promise.allSettled([
             conn.query("ALTER TABLE invoice_settings ADD COLUMN signature_enabled TINYINT(1) NOT NULL DEFAULT 1").catch(() => {}),
             conn.query("ALTER TABLE invoice_settings ADD COLUMN signature_name VARCHAR(150) DEFAULT 'Sarah Nadeem'").catch(() => {}),
@@ -278,6 +278,7 @@ async function ensureMySQLSchemaOnce(): Promise<void> {
             conn.query("ALTER TABLE hotel_bookings ADD COLUMN price_details VARCHAR(500) DEFAULT NULL").catch(() => {}),
             conn.query("ALTER TABLE hotel_bookings ADD COLUMN stay_segments LONGTEXT DEFAULT NULL").catch(() => {}),
             conn.query("ALTER TABLE hotel_bookings ADD COLUMN additional_client_ids LONGTEXT DEFAULT NULL").catch(() => {}),
+            conn.query("ALTER TABLE visa_types ADD COLUMN display_order INT NOT NULL DEFAULT 0").catch(() => {}),
           ]);
 
           if (invSetRows && invSetRows[0] && Number(invSetRows[0].cnt) === 0) {
@@ -390,7 +391,7 @@ async function ensureMySQLSchemaOnce(): Promise<void> {
         // Persist one-time migration marker so future restarts skip all DDL/INFORMATION_SCHEMA queries
         await conn
           .query(
-            "INSERT INTO settings (setting_key, setting_value) VALUES ('schema_migrations_v3', '1') ON DUPLICATE KEY UPDATE setting_value = '1'"
+            "INSERT INTO settings (setting_key, setting_value) VALUES ('schema_migrations_v4', '1') ON DUPLICATE KEY UPDATE setting_value = '1'"
           )
           .catch(() => {});
         schemaInitialized = true;
@@ -562,6 +563,7 @@ interface VisaType {
   name: string;
   description?: string | null;
   is_active: number;
+  display_order?: number;
   created_at: string;
 }
 
@@ -873,13 +875,13 @@ function getInitialData(): StoreData {
       { id: 20, name: 'Philippines', code: 'PH', is_active: 1, display_order: 20, created_at: now },
     ],
     visa_types: [
-      { id: 1, name: 'L - Tourist Visa', description: 'For leisure travel, sightseeing, and personal visits to China', is_active: 1, created_at: now },
-      { id: 2, name: 'M - Commercial Trade / Business Visa', description: 'For commercial and trade activities, business meetings, and supplier visits', is_active: 1, created_at: now },
-      { id: 3, name: 'X1/X2 - Student Visa', description: 'Study at accredited Chinese universities (JW202/JW201 form)', is_active: 1, created_at: now },
-      { id: 4, name: 'Z - Work Visa', description: 'Work permit holder employment and commercial engagement in China', is_active: 1, created_at: now },
-      { id: 5, name: 'Q1/Q2 - Family Reunion Visa', description: 'For family members of Chinese citizens or permanent residents', is_active: 1, created_at: now },
-      { id: 6, name: 'F - Non-commercial Exchange Visa', description: 'Academic conferences, lectures, and cultural exchanges', is_active: 1, created_at: now },
-      { id: 7, name: 'Other Special Category', description: 'Diplomatic, transit, crew, or specialized permits', is_active: 1, created_at: now },
+      { id: 1, name: 'L - Tourist Visa', description: 'For leisure travel, sightseeing, and personal visits to China', is_active: 1, display_order: 1, created_at: now },
+      { id: 2, name: 'M - Commercial Trade / Business Visa', description: 'For commercial and trade activities, business meetings, and supplier visits', is_active: 1, display_order: 2, created_at: now },
+      { id: 3, name: 'X1/X2 - Student Visa', description: 'Study at accredited Chinese universities (JW202/JW201 form)', is_active: 1, display_order: 3, created_at: now },
+      { id: 4, name: 'Z - Work Visa', description: 'Work permit holder employment and commercial engagement in China', is_active: 1, display_order: 4, created_at: now },
+      { id: 5, name: 'Q1/Q2 - Family Reunion Visa', description: 'For family members of Chinese citizens or permanent residents', is_active: 1, display_order: 5, created_at: now },
+      { id: 6, name: 'F - Non-commercial Exchange Visa', description: 'Academic conferences, lectures, and cultural exchanges', is_active: 1, display_order: 6, created_at: now },
+      { id: 7, name: 'Other Special Category', description: 'Diplomatic, transit, crew, or specialized permits', is_active: 1, display_order: 7, created_at: now },
     ],
     client_custom_fields: [
       { id: 1, field_name: 'employer', field_label: 'Employer / Company Name', field_type: 'text', field_options: null, is_required: 0, is_active: 1, display_order: 1, created_at: now },
@@ -1629,7 +1631,21 @@ function applyCoreRowsToStore(rows: {
       }))
       .sort((a: any, b: any) => extractSerial(b) - extractSerial(a) || Number(b.id) - Number(a.id));
   }
-  if (Array.isArray(vt)) store.visa_types = vt;
+  if (Array.isArray(vt)) {
+    const localOrderMap = new Map<number, number>();
+    for (const item of store.visa_types || []) {
+      if (item.display_order !== undefined && item.display_order !== null && Number(item.display_order) > 0) {
+        localOrderMap.set(Number(item.id), Number(item.display_order));
+      }
+    }
+    store.visa_types = vt.map((item: any, idx: number) => ({
+      ...item,
+      display_order:
+        item.display_order !== undefined && item.display_order !== null && Number(item.display_order) > 0
+          ? Number(item.display_order)
+          : localOrderMap.get(Number(item.id)) ?? idx + 1,
+    }));
+  }
   if (Array.isArray(va)) {
     store.visa_applications = va.map((item: any) => ({
       ...item,
@@ -4064,29 +4080,49 @@ export const dbService = {
     if (activeOnly) {
       list = list.filter(v => v.is_active === 1);
     }
-    return list;
+    return list.sort(
+      (a, b) =>
+        (a.display_order ?? a.id) - (b.display_order ?? b.id) ||
+        a.id - b.id
+    );
   },
 
   async createVisaType(data: { name: string; description?: string }, userId = 1) {
     const id = nextEntityId('visa_types', store.visa_types);
+    const maxOrder = store.visa_types.reduce((max, v) => Math.max(max, Number(v.display_order || 0)), 0);
     const vt: VisaType = {
       id,
       name: data.name.trim(),
       description: data.description?.trim() || null,
       is_active: 1,
+      display_order: maxOrder + 1,
       created_at: new Date().toISOString(),
     };
 
     store.visa_types.push(vt);
-    saveStore(store);
+    saveStore(store, true);
 
     runMySQLWrite(async (activePool) => {
-      await activePool.query(
-        `INSERT INTO visa_types (id, name, description, is_active, created_at, updated_at)
-         VALUES (?, ?, ?, 1, NOW(), NOW())
-         ON DUPLICATE KEY UPDATE name = VALUES(name), description = VALUES(description), updated_at = NOW()`,
-        [vt.id, vt.name, vt.description]
-      );
+      try {
+        await activePool.query(
+          `INSERT INTO visa_types (id, name, description, is_active, display_order, created_at, updated_at)
+           VALUES (?, ?, ?, 1, ?, NOW(), NOW())
+           ON DUPLICATE KEY UPDATE name = VALUES(name), description = VALUES(description), display_order = VALUES(display_order), updated_at = NOW()`,
+          [vt.id, vt.name, vt.description, vt.display_order]
+        );
+      } catch (err: any) {
+        if (err?.code === 'ER_BAD_FIELD_ERROR') {
+          await activePool.query('ALTER TABLE visa_types ADD COLUMN display_order INT NOT NULL DEFAULT 0').catch(() => {});
+          await activePool.query(
+            `INSERT INTO visa_types (id, name, description, is_active, display_order, created_at, updated_at)
+             VALUES (?, ?, ?, 1, ?, NOW(), NOW())
+             ON DUPLICATE KEY UPDATE name = VALUES(name), description = VALUES(description), display_order = VALUES(display_order), updated_at = NOW()`,
+            [vt.id, vt.name, vt.description, vt.display_order]
+          );
+        } else {
+          throw err;
+        }
+      }
     });
 
     this.logActivity(userId, 'CREATE_VISA_TYPE', 'SETTINGS', vt.id, `Added visa type "${vt.name}"`);
@@ -4097,20 +4133,86 @@ export const dbService = {
     const vt = store.visa_types.find(v => v.id === id);
     if (!vt) return null;
     if (data.name !== undefined) vt.name = data.name.trim();
-    if (data.description !== undefined) vt.description = data.description?.trim() || null;
-    if (data.is_active !== undefined) vt.is_active = data.is_active;
+    if (data.description !== undefined) vt.description = data.description ? data.description.trim() : null;
+    if (data.is_active !== undefined) vt.is_active = Number(data.is_active);
+    if (data.display_order !== undefined) vt.display_order = Number(data.display_order);
 
-    saveStore(store);
+    saveStore(store, true);
 
     runMySQLWrite(async (activePool) => {
-      await activePool.query(
-        'UPDATE visa_types SET name = ?, description = ?, is_active = ?, updated_at = NOW() WHERE id = ?',
-        [vt.name, vt.description, vt.is_active, id]
-      );
+      try {
+        await activePool.query(
+          'UPDATE visa_types SET name = ?, description = ?, is_active = ?, display_order = ?, updated_at = NOW() WHERE id = ?',
+          [vt.name, vt.description, vt.is_active, vt.display_order ?? vt.id, id]
+        );
+      } catch (err: any) {
+        if (err?.code === 'ER_BAD_FIELD_ERROR') {
+          await activePool.query('ALTER TABLE visa_types ADD COLUMN display_order INT NOT NULL DEFAULT 0').catch(() => {});
+          await activePool.query(
+            'UPDATE visa_types SET name = ?, description = ?, is_active = ?, display_order = ?, updated_at = NOW() WHERE id = ?',
+            [vt.name, vt.description, vt.is_active, vt.display_order ?? vt.id, id]
+          );
+        } else {
+          throw err;
+        }
+      }
     });
 
     this.logActivity(userId, 'UPDATE_VISA_TYPE', 'SETTINGS', id, `Updated visa type "${vt.name}"`);
     return vt;
+  },
+
+  async reorderVisaTypes(orderedIds: number[], userId = 1) {
+    if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
+      return this.getVisaTypes(false);
+    }
+
+    const orderMap = new Map<number, number>();
+    orderedIds.forEach((rawId, idx) => {
+      orderMap.set(Number(rawId), idx + 1);
+    });
+
+    let fallbackOrder = orderedIds.length + 1;
+    for (const vt of store.visa_types) {
+      if (orderMap.has(Number(vt.id))) {
+        vt.display_order = orderMap.get(Number(vt.id))!;
+      } else {
+        vt.display_order = fallbackOrder++;
+      }
+    }
+
+    store.visa_types.sort(
+      (a, b) =>
+        (a.display_order ?? a.id) - (b.display_order ?? b.id) ||
+        a.id - b.id
+    );
+    saveStore(store, true);
+
+    runMySQLWrite(async (activePool) => {
+      try {
+        for (const vt of store.visa_types) {
+          await activePool.query(
+            'UPDATE visa_types SET display_order = ?, updated_at = NOW() WHERE id = ?',
+            [vt.display_order ?? vt.id, vt.id]
+          );
+        }
+      } catch (err: any) {
+        if (err?.code === 'ER_BAD_FIELD_ERROR') {
+          await activePool.query('ALTER TABLE visa_types ADD COLUMN display_order INT NOT NULL DEFAULT 0').catch(() => {});
+          for (const vt of store.visa_types) {
+            await activePool.query(
+              'UPDATE visa_types SET display_order = ?, updated_at = NOW() WHERE id = ?',
+              [vt.display_order ?? vt.id, vt.id]
+            );
+          }
+        } else {
+          throw err;
+        }
+      }
+    });
+
+    this.logActivity(userId, 'REORDER_VISA_TYPES', 'SETTINGS', 0, `Rearranged China visa types order`);
+    return this.getVisaTypes(false);
   },
 
   async deleteVisaType(id: number, userId = 1) {
@@ -4124,7 +4226,7 @@ export const dbService = {
     }
 
     const [vt] = store.visa_types.splice(idx, 1);
-    saveStore(store);
+    saveStore(store, true);
 
     runMySQLWrite(async (activePool) => {
       await activePool.query('DELETE FROM visa_types WHERE id = ?', [id]);
@@ -6281,7 +6383,7 @@ export const dbService = {
       client_custom_fields: ['id', 'field_name', 'field_label', 'field_type', 'field_options', 'is_required', 'is_active', 'display_order', 'created_at', 'updated_at'],
       clients: ['id', 'client_id', 'full_name', 'passport_number', 'country', 'phone', 'whatsapp', 'email', 'date_of_birth', 'address', 'occupation', 'notes', 'google_drive_url', 'photo_url', 'created_at', 'updated_at'],
       client_custom_field_values: ['id', 'client_id', 'field_id', 'value', 'updated_at'],
-      visa_types: ['id', 'name', 'description', 'is_active', 'created_at', 'updated_at'],
+      visa_types: ['id', 'name', 'description', 'is_active', 'display_order', 'created_at', 'updated_at'],
       visa_applications: ['id', 'application_id', 'client_id', 'visa_type_id', 'status', 'delivery_date', 'notes', 'assigned_user_id', 'created_at', 'updated_at'],
       application_status_history: ['id', 'application_id', 'old_status', 'new_status', 'delivery_date', 'changed_by_user_id', 'notes', 'created_at'],
       tasks: ['id', 'title', 'description', 'client_id', 'application_id', 'assigned_user_id', 'due_date', 'priority', 'status', 'is_delivery_task', 'completed_at', 'created_at', 'updated_at'],
@@ -6372,7 +6474,7 @@ export const dbService = {
       { table: 'client_custom_fields', columns: ['id', 'field_name', 'field_label', 'field_type', 'field_options', 'is_required', 'is_active', 'display_order', 'created_at', 'updated_at'], getRows: () => store.client_custom_fields || [] },
       { table: 'clients', columns: ['id', 'client_id', 'full_name', 'passport_number', 'country', 'phone', 'whatsapp', 'email', 'date_of_birth', 'address', 'occupation', 'notes', 'google_drive_url', 'photo_url', 'created_at', 'updated_at'], getRows: () => store.clients || [] },
       { table: 'client_custom_field_values', columns: ['id', 'client_id', 'field_id', 'value', 'updated_at'], getRows: () => store.client_custom_field_values || [] },
-      { table: 'visa_types', columns: ['id', 'name', 'description', 'is_active', 'created_at', 'updated_at'], getRows: () => store.visa_types || [] },
+      { table: 'visa_types', columns: ['id', 'name', 'description', 'is_active', 'display_order', 'created_at', 'updated_at'], getRows: () => store.visa_types || [] },
       { table: 'visa_applications', columns: ['id', 'application_id', 'client_id', 'visa_type_id', 'status', 'delivery_date', 'notes', 'assigned_user_id', 'created_at', 'updated_at'], getRows: () => store.visa_applications || [] },
       { table: 'application_status_history', columns: ['id', 'application_id', 'old_status', 'new_status', 'delivery_date', 'changed_by_user_id', 'notes', 'created_at'], getRows: () => store.application_status_history || [] },
       { table: 'tasks', columns: ['id', 'title', 'description', 'client_id', 'application_id', 'assigned_user_id', 'due_date', 'priority', 'status', 'is_delivery_task', 'completed_at', 'created_at', 'updated_at'], getRows: () => store.tasks || [] },
