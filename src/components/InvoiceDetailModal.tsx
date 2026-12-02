@@ -450,7 +450,9 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-6 animate-in fade-in duration-200"
-      onClick={onClose}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       {/* Print-specific style tag: ensures only the invoice printable section is printed with exact subtle theme colors */}
       <style>{`
@@ -502,6 +504,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
 
       <div
         className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[94vh] flex flex-col overflow-hidden"
+        onMouseDown={(e) => e.stopPropagation()}
         onClick={e => e.stopPropagation()}
       >
         {/* Modal Top Bar (Hidden on print) */}

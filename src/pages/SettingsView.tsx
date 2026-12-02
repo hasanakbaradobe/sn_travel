@@ -1503,11 +1503,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {newFieldModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 cursor-pointer"
-          onClick={() => setNewFieldModalOpen(false)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setNewFieldModalOpen(false);
+          }}
         >
-          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs" />
+          <div
+            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setNewFieldModalOpen(false);
+            }}
+          />
           <div
             className="relative bg-white rounded-2xl shadow-xl border border-slate-200 max-w-md w-full p-6 space-y-4 animate-in fade-in zoom-in-95 cursor-default"
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
@@ -4082,11 +4090,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {showAddUserModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 cursor-pointer"
-          onClick={() => setShowAddUserModal(false)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowAddUserModal(false);
+          }}
         >
-          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs" />
+          <div
+            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setShowAddUserModal(false);
+            }}
+          />
           <div
             className="relative bg-white rounded-2xl shadow-xl border border-slate-200 max-w-md w-full p-6 space-y-4 animate-in fade-in zoom-in-95 cursor-default"
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
@@ -4249,10 +4265,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {hotelModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in cursor-pointer"
-          onClick={() => setHotelModalOpen(false)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setHotelModalOpen(false);
+          }}
         >
           <div
             className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden cursor-default"
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="p-4 bg-teal-800 text-white flex items-center justify-between">
@@ -4381,10 +4400,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {roomModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in cursor-pointer"
-          onClick={() => setRoomModalOpen(false)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setRoomModalOpen(false);
+          }}
         >
           <div
             className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden cursor-default"
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="p-4 bg-teal-800 text-white flex items-center justify-between">
@@ -4488,11 +4510,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {purgeModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 cursor-pointer"
-          onClick={() => !purgingData && setPurgeModalOpen(false)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !purgingData) setPurgeModalOpen(false);
+          }}
         >
-          <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs" />
+          <div
+            className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !purgingData) setPurgeModalOpen(false);
+            }}
+          />
           <div
             className="relative bg-white rounded-2xl shadow-2xl border border-rose-200 max-w-lg w-full p-6 space-y-5 animate-in fade-in zoom-in-95 overflow-hidden cursor-default"
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header */}

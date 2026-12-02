@@ -90,11 +90,19 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 cursor-pointer"
-      onClick={handleClose}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) handleClose();
+      }}
     >
-      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs" />
+      <div
+        className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) handleClose();
+        }}
+      />
       <div
         className="relative bg-white rounded-2xl shadow-xl border border-slate-200 max-w-md w-full p-6 space-y-4 animate-in fade-in zoom-in-95 cursor-default"
+        onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between pb-3 border-b border-slate-100">

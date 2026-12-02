@@ -176,10 +176,13 @@ export const ClientAvatar: React.FC<ClientAvatarProps> = ({
       {showLightbox && lightboxSrc && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-150 cursor-pointer"
-          onClick={() => setShowLightbox(false)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowLightbox(false);
+          }}
         >
           <div
             className="relative bg-white rounded-2xl shadow-2xl border border-slate-700 max-w-lg w-full overflow-hidden p-4 space-y-3 cursor-default"
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">

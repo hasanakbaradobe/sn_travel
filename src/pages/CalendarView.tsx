@@ -2536,10 +2536,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       {selectedDate && (
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-150 cursor-pointer"
-          onClick={() => setSelectedDate(null)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setSelectedDate(null);
+          }}
         >
           <div
             className="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full max-h-[88vh] sm:max-h-[85vh] flex flex-col overflow-hidden animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-150 cursor-default"
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
           >
             {/* Mobile Drag Pill Handle */}

@@ -36,17 +36,24 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-[9999] flex items-center justify-center p-4 overflow-y-auto"
-      onClick={(e) => {
+      onMouseDown={(e) => {
         e.stopPropagation();
-        handleClose();
+        if (e.target === e.currentTarget) handleClose();
       }}
     >
       {/* Backdrop */}
-      <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs transition-opacity animate-in fade-in" />
+      <div
+        className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs transition-opacity animate-in fade-in"
+        onMouseDown={(e) => {
+          e.stopPropagation();
+          if (e.target === e.currentTarget) handleClose();
+        }}
+      />
 
       {/* Modal Card */}
       <div
         className="relative bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150 z-[10000]"
+        onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start gap-3.5">
