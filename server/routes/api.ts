@@ -269,9 +269,14 @@ apiRouter.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-// Health Check (Public)
-apiRouter.get('/health', (_req: Request, res: Response) => {
-  return res.json({ status: 'ok', timestamp: new Date().toISOString(), sse_clients: sseClients.size });
+// Health Check & Render Keep-Alive (Public, supports GET and HEAD, warms MySQL pool in background)
+apiRouter.all('/health', (_req: Request, res: Response) => {
+  res.status(200).json({ status: 'ok', timestamp: new Date().toISOString(), sse_clients: sseClients.size });
+  setImmediate(() => {
+    try {
+      dbService.triggerBackgroundSync();
+    } catch {}
+  });
 });
 
 // Real-Time Server-Sent Events Stream (placed after initial DB sync middleware; uses short-lived ticket or cookie/header auth)

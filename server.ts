@@ -35,6 +35,12 @@ app.use((_req, res, next) => {
   next();
 });
 
+// Fast Render Cold-Start Wake-Up & Keep-Alive Endpoint (GET & HEAD)
+app.all(['/ping', '/api/ping'], (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.status(200).json({ ok: true, status: 'awake', timestamp: new Date().toISOString() });
+});
+
 app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 
