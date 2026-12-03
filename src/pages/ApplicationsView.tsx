@@ -797,7 +797,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                       </td>
 
                       {/* Status */}
-                      <td className="py-3.5 px-4 whitespace-nowrap">
+                      <td className="py-3.5 px-4 whitespace-nowrap align-middle">
                         <div className="inline-flex items-center gap-1.5">
                           <span
                             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold ${statusConf.bgClass} ${statusConf.textClass} ${statusConf.borderClass}`}
@@ -838,6 +838,21 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                             )
                           )}
                         </div>
+
+                        {app.status === 'File Missing' &&
+                          app.notes &&
+                          app.notes.trim() !== '' &&
+                          !/^(Status changed from .+ to .+|Visa application created)$/i.test(
+                            app.notes.trim()
+                          ) && (
+                            <div
+                              onClick={() => onOpenStatusModal(app.id)}
+                              title={`Missing file note: ${app.notes.trim()}`}
+                              className="mt-1.5 text-[11px] font-medium text-rose-800 bg-rose-50/90 hover:bg-rose-100/80 border border-rose-200/80 rounded-lg px-2.5 py-1 max-w-[240px] whitespace-normal leading-snug break-words cursor-pointer transition"
+                            >
+                              {app.notes.trim()}
+                            </div>
+                          )}
                       </td>
 
                       {/* Delivery Date */}

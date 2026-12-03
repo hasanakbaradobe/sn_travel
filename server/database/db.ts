@@ -2733,8 +2733,24 @@ export const dbService = {
       const client = clientById.get(app.client_id);
       const vt = vtById.get(app.visa_type_id);
       const staff = app.assigned_user_id ? userById.get(app.assigned_user_id) : null;
+      let effectiveNotes = app.notes;
+      if (!effectiveNotes && app.status === 'File Missing') {
+        for (let i = store.application_status_history.length - 1; i >= 0; i--) {
+          const h = store.application_status_history[i];
+          if (
+            h.application_id === app.id &&
+            h.new_status === 'File Missing' &&
+            h.notes &&
+            !/^(Status changed from .+ to .+|Visa application created)$/i.test(h.notes.trim())
+          ) {
+            effectiveNotes = h.notes.trim();
+            break;
+          }
+        }
+      }
       return {
         ...app,
+        notes: effectiveNotes,
         client_name: client?.full_name || 'Unknown',
         client_code: client?.client_id || '',
         passport_number: client?.passport_number || '',
