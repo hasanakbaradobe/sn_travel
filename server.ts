@@ -36,9 +36,10 @@ app.use((_req, res, next) => {
 });
 
 // Fast Render Cold-Start Wake-Up & Keep-Alive Endpoint (GET & HEAD)
-app.all(['/ping', '/api/ping'], (_req, res) => {
+app.all(['/ping', '/api/ping', '/healthz'], (_req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-  res.status(200).json({ ok: true, status: 'awake', timestamp: new Date().toISOString() });
+  res.setHeader('Content-Type', 'application/json');
+  res.status(200).send('{"ok":true,"status":"awake"}');
 });
 
 app.use(express.json({ limit: '25mb' }));
@@ -103,6 +104,73 @@ app.get('*', (_req, res) => {
     .send('Frontend build (dist/index.html) is missing. Please ensure your Render build command is set to "npm run build" and start command is "npm start".');
 });
 
+/**
+ * Built-in Render Free Tier Keep-Alive Engine:
+ * Render automatically injects `RENDER_EXTERNAL_URL` (e.g. https://your-app.onrender.com).
+ * By pinging the public HTTPS URL every 4 minutes with a standard browser User-Agent,
+ * Render's ingress router registers active external traffic and prevents the container from spinning down.
+ */
+function startRenderSelfKeepAlive() {
+  const externalUrl = (
+    process.env.RENDER_EXTERNAL_URL ||
+    process.env.PUBLIC_APP_URL ||
+    process.env.APP_URL ||
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+
+  if (!externalUrl) {
+    return;
+  }
+
+  // Strictly active only during daytime business hours (6:00 AM to 6:00 PM Asia/Dhaka by default)
+  // After 6:00 PM (18:00), self-ping stops automatically so Render puts the container to sleep overnight.
+  const tz = process.env.KEEP_ALIVE_TIMEZONE || 'Asia/Dhaka';
+  const startHour = Number(process.env.KEEP_ALIVE_START_HOUR ?? 6); // 6:00 AM
+  const endHour = Number(process.env.KEEP_ALIVE_END_HOUR ?? 18);    // 6:00 PM
+  const pingTarget = `${externalUrl}/ping`;
+
+  console.log(
+    `[Keep-Alive] Daytime schedule configured for ${pingTarget} (${startHour}:00 to ${endHour}:00 ${tz}, every 4 minutes)`
+  );
+
+  const executeSelfPing = async () => {
+    try {
+      const hourStr = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz,
+        hour: 'numeric',
+        hour12: false,
+      }).format(new Date());
+      const currentHour = Number(hourStr);
+      // Outside 6:00 AM – 6:00 PM, do not ping so Render sleeps all night
+      if (!Number.isNaN(currentHour) && (currentHour < startHour || currentHour >= endHour)) {
+        return;
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 25000);
+      await fetch(`${pingTarget}?t=${Date.now()}`, {
+        method: 'GET',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Accept: 'application/json',
+          'Cache-Control': 'no-cache',
+        },
+        signal: controller.signal,
+      }).catch(() => {});
+      clearTimeout(timer);
+    } catch {
+      // ignore transient errors
+    }
+  };
+
+  // Run every 4 minutes (240,000 ms) during active daytime window only
+  setInterval(executeSelfPing, 4 * 60 * 1000);
+}
+
 app.listen(PORT, () => {
   console.log(`Server is running on port ${PORT}`);
+  startRenderSelfKeepAlive();
 });
