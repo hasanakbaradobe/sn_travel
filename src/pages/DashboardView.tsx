@@ -14,7 +14,7 @@ import {
 import { DashboardMetrics, Task, Client, ApplicationStatus } from '../types';
 import { STATUS_CONFIG, getPriorityBadge } from '../utils/status';
 import { ClientAvatar } from '../components/ClientAvatar';
-import { getLocalDateString } from '../utils/date';
+import { getLocalDateString, formatMalaysiaTime, formatMalaysiaDateTime } from '../utils/date';
 
 interface DashboardViewProps {
   metrics: DashboardMetrics | null;
@@ -485,8 +485,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </p>
                     <div className="text-[10px] text-slate-400 mt-1.5 flex items-center justify-between">
                       <span className="font-semibold text-slate-500">By {log.user_name || 'Staff'}</span>
-                      <span className="font-mono text-slate-400">
-                        {new Date(log.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      <span
+                        className="font-mono text-slate-400"
+                        title={`${formatMalaysiaDateTime(log.created_at)} (MYT)`}
+                      >
+                        {formatMalaysiaTime(log.created_at)}
                       </span>
                     </div>
                   </div>

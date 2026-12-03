@@ -430,6 +430,14 @@ if (DB_HOST && DB_USER) {
       ssl: DB_SSL ? { rejectUnauthorized: false } : undefined,
     });
 
+    (pool as any).on('connection', (conn: any) => {
+      try {
+        conn.query("SET time_zone = '+00:00'", () => {});
+      } catch {
+        // ignore if unsupported
+      }
+    });
+
     (pool as any).on('error', (err: any) => {
       console.warn('[MySQL Pool Error]:', err?.message || err);
       if (isTransientMySQLError(err)) {

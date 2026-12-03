@@ -124,9 +124,9 @@ function startRenderSelfKeepAlive() {
     return;
   }
 
-  // Strictly active only during daytime business hours (6:00 AM to 6:00 PM Asia/Dhaka by default)
+  // Strictly active only during daytime business hours (6:00 AM to 6:00 PM Malaysia time / Asia/Kuala_Lumpur by default)
   // After 6:00 PM (18:00), self-ping stops automatically so Render puts the container to sleep overnight.
-  const tz = process.env.KEEP_ALIVE_TIMEZONE || 'Asia/Dhaka';
+  const tz = process.env.KEEP_ALIVE_TIMEZONE || 'Asia/Kuala_Lumpur';
   const startHour = Number(process.env.KEEP_ALIVE_START_HOUR ?? 6); // 6:00 AM
   const endHour = Number(process.env.KEEP_ALIVE_END_HOUR ?? 18);    // 6:00 PM
   const pingTarget = `${externalUrl}/ping`;
