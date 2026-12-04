@@ -64,6 +64,7 @@ export interface Client {
     status: ApplicationStatus;
     visa_type: string | null;
     delivery_date?: string | null;
+    notes?: string | null;
   } | null;
   next_task?: {
     id: number;

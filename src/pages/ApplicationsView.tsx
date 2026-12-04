@@ -588,40 +588,108 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Row 3: Visa Type & Delivery Date */}
-                  <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-xs">
-                    <div>
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
-                        Visa Category
-                      </span>
-                      <span className="font-semibold text-slate-800 truncate block mt-0.5">
-                        {app.visa_type_name || 'China Visa'}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
-                        Delivery Date
-                      </span>
-                      {app.delivery_date ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-800 font-semibold mt-0.5">
-                          <Calendar className="w-3 h-3 text-emerald-600" />
-                          {String(app.delivery_date).slice(0, 10)}
-                        </span>
-                      ) : app.status === 'Online Review Completed' ? (
-                        <button
-                          type="button"
-                          onClick={() => onOpenStatusModal(app.id)}
-                          title="Delivery date not set! Click to schedule delivery date"
-                          className="inline-flex items-center gap-1 text-amber-800 bg-amber-100 hover:bg-amber-200 border border-amber-300 px-2 py-0.5 rounded-md font-bold text-[11px] mt-0.5 transition cursor-pointer"
-                        >
-                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 animate-pulse shrink-0" />
-                          <span>Set Delivery Date</span>
-                        </button>
-                      ) : (
-                        <span className="text-slate-400 block mt-0.5">—</span>
-                      )}
-                    </div>
-                  </div>
+                  {/* Row 3: Visa Type & Delivery Date (or Smart Missing File Note when status is File Missing) */}
+                  {(() => {
+                    const isFileMissing = app.status === 'File Missing';
+                    const rawComment = (app.notes || '').trim();
+                    const fileMissingComment =
+                      isFileMissing &&
+                      rawComment !== '' &&
+                      !/^(Status changed from .+ to .+|Visa application created)$/i.test(rawComment)
+                        ? rawComment
+                        : null;
+
+                    if (isFileMissing) {
+                      return (
+                        <div className="p-2.5 rounded-xl bg-rose-50/60 border border-rose-200/80 text-xs space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+                                Visa Category
+                              </span>
+                              <span className="font-semibold text-slate-800 truncate block mt-0.5">
+                                {app.visa_type_name || 'China Visa'}
+                              </span>
+                            </div>
+                            <span className="font-mono text-[11px] font-semibold text-slate-500 bg-white/90 px-2 py-0.5 rounded-md border border-rose-200/60 shrink-0">
+                              {app.application_id}
+                            </span>
+                          </div>
+
+                          {fileMissingComment ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenStatusModal(app.id)}
+                              className="w-full text-left flex items-start justify-between gap-2 px-2.5 py-2 rounded-lg bg-white hover:bg-rose-50 border border-rose-200/90 text-rose-900 shadow-2xs transition active:scale-[0.99] cursor-pointer"
+                            >
+                              <div className="flex items-start gap-1.5 min-w-0">
+                                <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                                <div className="min-w-0">
+                                  <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600 block">
+                                    Missing File / Comment
+                                  </span>
+                                  <p className="text-xs font-semibold text-rose-950 leading-snug break-words mt-0.5">
+                                    {fileMissingComment}
+                                  </p>
+                                </div>
+                              </div>
+                              <span className="text-[10px] font-bold text-rose-700 bg-rose-100/80 px-1.5 py-0.5 rounded shrink-0">
+                                Edit
+                              </span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onOpenStatusModal(app.id)}
+                              className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white/80 hover:bg-rose-50 border border-dashed border-rose-300 text-[11px] font-semibold text-rose-700 transition cursor-pointer"
+                            >
+                              <span className="flex items-center gap-1.5 truncate">
+                                <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                                <span>No missing file note yet</span>
+                              </span>
+                              <span className="underline shrink-0">+ Add Note</span>
+                            </button>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-xs">
+                        <div>
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+                            Visa Category
+                          </span>
+                          <span className="font-semibold text-slate-800 truncate block mt-0.5">
+                            {app.visa_type_name || 'China Visa'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+                            Delivery Date
+                          </span>
+                          {app.delivery_date ? (
+                            <span className="inline-flex items-center gap-1 text-emerald-800 font-semibold mt-0.5">
+                              <Calendar className="w-3 h-3 text-emerald-600" />
+                              {String(app.delivery_date).slice(0, 10)}
+                            </span>
+                          ) : app.status === 'Online Review Completed' ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenStatusModal(app.id)}
+                              title="Delivery date not set! Click to schedule delivery date"
+                              className="inline-flex items-center gap-1 text-amber-800 bg-amber-100 hover:bg-amber-200 border border-amber-300 px-2 py-0.5 rounded-md font-bold text-[11px] mt-0.5 transition cursor-pointer"
+                            >
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 animate-pulse shrink-0" />
+                              <span>Set Delivery Date</span>
+                            </button>
+                          ) : (
+                            <span className="text-slate-400 block mt-0.5">—</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Row 4: Action Buttons */}
                   <div className="flex items-center justify-between gap-2 pt-0.5">

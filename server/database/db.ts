@@ -2229,6 +2229,21 @@ export const dbService = {
     return list.map(client => {
       const activeApp = latestActiveAppByClient.get(client.id) || null;
       const nextTask = nextTaskByClient.get(client.id) || null;
+      let activeAppNotes = activeApp?.notes || null;
+      if (activeApp && !activeAppNotes && activeApp.status === 'File Missing') {
+        for (let i = store.application_status_history.length - 1; i >= 0; i--) {
+          const h = store.application_status_history[i];
+          if (
+            h.application_id === activeApp.id &&
+            h.new_status === 'File Missing' &&
+            h.notes &&
+            !/^(Status changed from .+ to .+|Visa application created)$/i.test(h.notes.trim())
+          ) {
+            activeAppNotes = h.notes.trim();
+            break;
+          }
+        }
+      }
 
       return {
         ...client,
@@ -2239,6 +2254,7 @@ export const dbService = {
           status: activeApp.status,
           visa_type: visaTypeMap.get(activeApp.visa_type_id) || null,
           delivery_date: activeApp.delivery_date,
+          notes: activeAppNotes,
         } : null,
         next_task: nextTask ? {
           id: nextTask.id,

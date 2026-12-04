@@ -425,8 +425,25 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Next Action / Task or Missing Delivery Date Warning if present */}
-                  {activeApp?.status === 'Online Review Completed' && !activeApp.delivery_date ? (
+                  {/* Next Action / Task or Missing File / Missing Delivery Date Warning if present */}
+                  {activeApp?.status === 'File Missing' &&
+                  activeApp.notes &&
+                  activeApp.notes.trim() !== '' &&
+                  !/^(Status changed from .+ to .+|Visa application created)$/i.test(
+                    activeApp.notes.trim()
+                  ) ? (
+                    <div className="flex items-start gap-2 px-2.5 py-2 rounded-lg bg-rose-50 border border-rose-200/90 text-[11px]">
+                      <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600 block">
+                          Missing File / Note
+                        </span>
+                        <span className="font-semibold text-rose-950 leading-snug break-words block mt-0.5">
+                          {activeApp.notes.trim()}
+                        </span>
+                      </div>
+                    </div>
+                  ) : activeApp?.status === 'Online Review Completed' && !activeApp.delivery_date ? (
                     <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-300 text-[11px]">
                       <span className="font-bold text-amber-900 flex items-center gap-1.5 truncate">
                         <AlertTriangle className="w-3.5 h-3.5 text-amber-600 animate-pulse shrink-0" />
