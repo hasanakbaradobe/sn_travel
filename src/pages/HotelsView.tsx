@@ -774,9 +774,6 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                           title="Select booking for batch action"
                           className="w-4 h-4 text-teal-600 rounded border-slate-300 focus:ring-teal-500 cursor-pointer shrink-0"
                         />
-                        <div className="w-7 h-7 rounded-lg bg-teal-50 text-teal-700 border border-teal-100 flex items-center justify-center shrink-0">
-                          <Building2 className="w-4 h-4" />
-                        </div>
                         <div className="min-w-0">
                           <h3 className="font-bold text-slate-900 text-sm group-hover:text-teal-800 transition truncate">
                             {activeSeg?.hotel_name || b.hotel_name}
@@ -1172,9 +1169,6 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                               title="Select booking"
                               className="w-4 h-4 text-teal-600 rounded border-slate-300 focus:ring-teal-500 cursor-pointer shrink-0"
                             />
-                            <div className="w-8 h-8 rounded-xl bg-teal-50 border border-teal-200/70 text-teal-700 flex items-center justify-center shrink-0 group-hover:bg-teal-600 group-hover:text-white transition">
-                              <Building2 className="w-4 h-4" />
-                            </div>
                           </div>
                           <div className="min-w-0 space-y-1">
                             <div className="flex items-center gap-1.5 flex-wrap">
