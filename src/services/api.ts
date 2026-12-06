@@ -980,6 +980,13 @@ class ApiService {
     });
   }
 
+  async batchDeleteHotelBookings(bookingIds: number[]): Promise<{ success: boolean; deletedCount: number; message: string }> {
+    return this.request<{ success: boolean; deletedCount: number; message: string }>('/hotel-bookings/batch-delete', {
+      method: 'POST',
+      body: JSON.stringify({ bookingIds }),
+    });
+  }
+
   // --------------------------------------------------------------------------
   // Recurring Visa Follow-up System
   // --------------------------------------------------------------------------

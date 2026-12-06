@@ -23,6 +23,9 @@ import {
   LogOut,
   X,
   ArrowUpDown,
+  Trash2,
+  AlertTriangle,
+  Loader2,
 } from 'lucide-react';
 import { HotelBooking, HotelBookingStatus, Client, Hotel } from '../types';
 import { ClientAvatar } from '../components/ClientAvatar';
@@ -78,6 +81,9 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
   const [openChangeHotelDirectly, setOpenChangeHotelDirectly] = useState(false);
   const [openAddRoommateDirectly, setOpenAddRoommateDirectly] = useState(false);
   const [openQuickPaymentDirectly, setOpenQuickPaymentDirectly] = useState(false);
+  const [selectedBookingIds, setSelectedBookingIds] = useState<number[]>([]);
+  const [batchDeleteModalOpen, setBatchDeleteModalOpen] = useState(false);
+  const [batchDeleting, setBatchDeleting] = useState(false);
 
   const todayStr = getLocalDateString();
 
@@ -266,6 +272,46 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
       return b.id - a.id;
     });
   }, [bookings, searchTerm, statusFilter, hotelFilterId, dateFilter, sortBy, todayStr]);
+
+  const isAllVisibleSelected = useMemo(() => {
+    return (
+      filteredBookings.length > 0 &&
+      filteredBookings.every((b) => selectedBookingIds.includes(b.id))
+    );
+  }, [filteredBookings, selectedBookingIds]);
+
+  const handleToggleSelectBooking = (id: number, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setSelectedBookingIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleToggleSelectAllVisible = () => {
+    if (isAllVisibleSelected) {
+      const visibleSet = new Set(filteredBookings.map((b) => b.id));
+      setSelectedBookingIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      const visibleIds = filteredBookings.map((b) => b.id);
+      setSelectedBookingIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  };
+
+  const handleConfirmBatchDelete = async () => {
+    if (selectedBookingIds.length === 0 || batchDeleting) return;
+    try {
+      setBatchDeleting(true);
+      await api.batchDeleteHotelBookings(selectedBookingIds);
+      setSelectedBookingIds([]);
+      setBatchDeleteModalOpen(false);
+      await fetchBookings(true);
+      if (onRefreshData) onRefreshData();
+    } catch (err) {
+      console.error('Failed to batch delete hotel bookings', err);
+    } finally {
+      setBatchDeleting(false);
+    }
+  };
 
   const handleOpenDetail = (
     booking: HotelBooking,
@@ -699,12 +745,16 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
               segments.find((s, idx) => getSegmentTimingState(s, todayStr, idx === segments.length - 1) === 'current') ||
               segments[segments.length - 1];
 
+            const isSelected = selectedBookingIds.includes(b.id);
+
             return (
               <div
                 key={b.id}
                 onClick={() => handleOpenDetail(b)}
                 className={`bg-white rounded-2xl border p-4 sm:p-5 shadow-2xs hover:shadow-md transition cursor-pointer flex flex-col justify-between group ${
-                  countdown.tone === 'overdue'
+                  isSelected
+                    ? 'border-teal-600 ring-2 ring-teal-500/20 bg-teal-50/20'
+                    : countdown.tone === 'overdue'
                     ? 'border-rose-300 hover:border-rose-400'
                     : countdown.tone === 'today'
                     ? 'border-amber-300 hover:border-amber-400'
@@ -715,7 +765,15 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                   {/* Card Top Header: Active Hotel + City + Status & Urgency Countdown */}
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={() => handleToggleSelectBooking(b.id)}
+                          title="Select booking for batch action"
+                          className="w-4 h-4 text-teal-600 rounded border-slate-300 focus:ring-teal-500 cursor-pointer shrink-0"
+                        />
                         <div className="w-7 h-7 rounded-lg bg-teal-50 text-teal-700 border border-teal-100 flex items-center justify-center shrink-0">
                           <Building2 className="w-4 h-4" />
                         </div>
@@ -1040,19 +1098,29 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
           })}
         </div>
       ) : (
-        /* TABLE VIEW */
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+        /* TABLE / LIST VIEW */
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider font-semibold">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="bg-slate-50/90 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-bold text-[11px]">
                 <tr>
-                  <th className="py-3 px-4">Ref / Hotels Assigned</th>
-                  <th className="py-3 px-4">Customers in Room</th>
-                  <th className="py-3 px-4">Stay Dates & Urgency</th>
-                  <th className="py-3 px-4">Room Type</th>
-                  <th className="py-3 px-4">Price / Payments</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Quick Actions</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">
+                    <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={isAllVisibleSelected}
+                        onChange={handleToggleSelectAllVisible}
+                        title="Select / Deselect all visible hotel bookings"
+                        className="w-4 h-4 text-teal-600 rounded border-slate-300 focus:ring-teal-500 cursor-pointer"
+                      />
+                      <span>Hotel & Booking Ref</span>
+                    </label>
+                  </th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Guest(s) in Room</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Stay Schedule & Urgency</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Payment / Total</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Status</th>
+                  <th className="py-3.5 px-4 text-right whitespace-nowrap">Quick Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1061,55 +1129,129 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                   const guests = getBookingGuests(b);
                   const isMultiHotel = segments.length > 1;
                   const parsedPrice = parseHotelPriceInput(getBookingPriceString(b));
+                  const totalNights = calculateStayNights(b.check_in_date, b.check_out_date);
                   const countdown = getCheckoutCountdownInfo(
                     b.check_in_date,
                     b.check_out_date,
                     todayStr,
                     b.status
                   );
+                  const isSelected = selectedBookingIds.includes(b.id);
+                  const statusDotClass =
+                    b.status === 'Checked In'
+                      ? 'bg-emerald-500'
+                      : b.status === 'Confirmed'
+                      ? 'bg-blue-500'
+                      : b.status === 'Cancelled'
+                      ? 'bg-rose-500'
+                      : 'bg-slate-400';
 
                   return (
                     <tr
                       key={b.id}
                       onClick={() => handleOpenDetail(b)}
-                      className="hover:bg-teal-50/40 transition cursor-pointer"
+                      className={`group transition cursor-pointer ${
+                        isSelected
+                          ? 'bg-teal-50/70 hover:bg-teal-50'
+                          : b.status === 'Checked Out' || b.status === 'Cancelled'
+                          ? 'bg-slate-50/40 hover:bg-slate-100/60 opacity-85 hover:opacity-100'
+                          : 'hover:bg-teal-50/40'
+                      }`}
                     >
-                      <td className="py-3 px-4 align-top">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-bold text-slate-900">{b.hotel_name}</span>
-                          {isMultiHotel && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold">
-                              <ArrowRightLeft className="w-2.5 h-2.5" />
-                              <span>{segments.length} Hotels</span>
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-slate-400 font-mono">{b.booking_reference}</div>
-                        {isMultiHotel && (
-                          <div className="mt-1.5 space-y-0.5">
-                            {segments.map((seg, idx) => (
-                              <div key={seg.id} className="text-[10px] text-slate-600 flex items-center gap-1">
-                                <span className="font-bold text-indigo-700">#{idx + 1}:</span>
-                                <span className="font-medium text-slate-800">{seg.hotel_name}</span>
-                                <span className="text-slate-400">
-                                  ({formatHotelDateShort(seg.check_in_date)} → {formatHotelDateShort(seg.check_out_date)})
-                                </span>
-                              </div>
-                            ))}
+                      {/* Col 1: Hotel & Booking Ref */}
+                      <td className="py-3.5 px-4 align-middle">
+                        <div className="flex items-start gap-2.5 min-w-[190px]">
+                          <div
+                            onClick={(e) => handleToggleSelectBooking(b.id, e)}
+                            className="flex items-center gap-2 shrink-0 mt-0.5"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => {}}
+                              title="Select booking"
+                              className="w-4 h-4 text-teal-600 rounded border-slate-300 focus:ring-teal-500 cursor-pointer shrink-0"
+                            />
+                            <div className="w-8 h-8 rounded-xl bg-teal-50 border border-teal-200/70 text-teal-700 flex items-center justify-center shrink-0 group-hover:bg-teal-600 group-hover:text-white transition">
+                              <Building2 className="w-4 h-4" />
+                            </div>
                           </div>
-                        )}
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span
+                                className="font-bold text-xs sm:text-sm text-slate-900 group-hover:text-teal-800 transition truncate max-w-[200px]"
+                                title={b.hotel_name}
+                              >
+                                {b.hotel_name}
+                              </span>
+                              {isMultiHotel && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold shrink-0">
+                                  <ArrowRightLeft className="w-2.5 h-2.5 text-indigo-600" />
+                                  <span>{segments.length} Hotels</span>
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="inline-flex items-center font-mono text-[10px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200/80">
+                                {b.booking_reference}
+                              </span>
+                              {b.hotel_city && (
+                                <span className="inline-flex items-center gap-0.5 text-[11px] text-slate-500">
+                                  <MapPin className="w-2.5 h-2.5 text-slate-400" />
+                                  <span>{b.hotel_city}</span>
+                                </span>
+                              )}
+                            </div>
+
+                            {isMultiHotel && (
+                              <div className="pt-1 space-y-1 border-t border-slate-100">
+                                {segments.map((seg, idx) => (
+                                  <div
+                                    key={seg.id}
+                                    className="text-[10px] text-slate-600 flex items-center gap-1.5 bg-indigo-50/50 px-2 py-0.5 rounded-md border border-indigo-100"
+                                  >
+                                    <span className="font-extrabold text-indigo-700">#{idx + 1}</span>
+                                    <span className="font-semibold text-slate-800 truncate max-w-[130px]">
+                                      {seg.hotel_name}
+                                    </span>
+                                    <span className="text-slate-400 shrink-0">
+                                      ({formatHotelDateShort(seg.check_in_date)} → {formatHotelDateShort(seg.check_out_date)})
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {b.comment && (
+                              <div
+                                className="inline-flex items-center gap-1 text-[10px] text-amber-900 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-md max-w-[220px] truncate"
+                                title={b.comment}
+                              >
+                                <FileText className="w-2.5 h-2.5 text-amber-600 shrink-0" />
+                                <span className="italic truncate">{b.comment}</span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
                       </td>
 
-                      <td className="py-3 px-4 align-top">
-                        <div className="space-y-1.5">
+                      {/* Col 2: Customers in Room */}
+                      <td className="py-3.5 px-4 align-middle">
+                        <div className="space-y-1.5 min-w-[180px]">
                           {guests.map((guest, idx) => (
-                            <div key={guest.client_id} className="flex items-center gap-2">
+                            <div
+                              key={guest.client_id}
+                              className="flex items-center gap-2.5 bg-slate-50/70 group-hover:bg-white px-2 py-1.5 rounded-xl border border-slate-200/60 transition"
+                            >
                               <ClientAvatar
                                 fullName={guest.client_name || 'Client'}
                                 photoUrl={guest.client_photo_url}
                                 size="sm"
+                                allowPreview={true}
+                                className="ring-1 ring-slate-200 shrink-0"
                               />
-                              <div>
+                              <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1.5">
                                   <button
                                     type="button"
@@ -1117,33 +1259,46 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                                       e.stopPropagation();
                                       onOpenClient(guest.client_id);
                                     }}
-                                    className="font-semibold text-slate-800 hover:text-teal-700 hover:underline text-left cursor-pointer"
+                                    title="Open Client Profile"
+                                    className="font-bold text-xs text-slate-900 hover:text-teal-700 hover:underline truncate text-left cursor-pointer"
                                   >
                                     {guest.client_name}
                                   </button>
                                   {guests.length > 1 && (
-                                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-teal-50 text-teal-800 border border-teal-200">
-                                      #{idx + 1}
+                                    <span
+                                      className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded shrink-0 ${
+                                        idx === 0
+                                          ? 'bg-teal-700 text-white'
+                                          : 'bg-teal-50 text-teal-800 border border-teal-200'
+                                      }`}
+                                    >
+                                      {idx === 0 ? 'Primary' : `#${idx + 1}`}
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-[11px] text-slate-400 font-mono">{guest.passport_number}</div>
+                                <div className="text-[11px] text-slate-500 font-mono truncate">
+                                  {guest.passport_number || guest.client_code || 'No Passport'}
+                                </div>
                               </div>
                             </div>
                           ))}
                         </div>
                       </td>
 
-                      <td className="py-3 px-4 align-top">
-                        <div className="font-bold text-slate-900">
-                          {formatHotelDateShort(b.check_in_date)} → {formatHotelDateShort(b.check_out_date, true)}
+                      {/* Col 3: Stay Dates & Urgency */}
+                      <td className="py-3.5 px-4 align-middle whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5 font-bold text-xs text-slate-900 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200/80">
+                          <Calendar className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                          <span>{formatHotelDateShort(b.check_in_date)}</span>
+                          <ArrowRight className="w-3 h-3 text-slate-400 shrink-0" />
+                          <span className="text-teal-900">{formatHotelDateShort(b.check_out_date, true)}</span>
                         </div>
-                        <div className="flex items-center gap-1.5 mt-1">
-                          <span className="text-[10px] font-semibold text-slate-500">
-                            {calculateStayNights(b.check_in_date, b.check_out_date)} nights
+                        <div className="flex items-center gap-1.5 mt-1.5">
+                          <span className="inline-flex items-center text-[10px] font-bold text-teal-800 bg-teal-50 px-2 py-0.5 rounded-md border border-teal-200/80">
+                            {totalNights} {totalNights === 1 ? 'Night' : 'Nights'}
                           </span>
                           <span
-                            className={`text-[10px] font-bold px-1.5 py-0.2 rounded border ${getCountdownBadgeStyle(
+                            className={`inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-md border ${getCountdownBadgeStyle(
                               countdown.tone
                             )}`}
                           >
@@ -1152,47 +1307,67 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                         </div>
                       </td>
 
-                      <td className="py-3 px-4 align-top text-slate-700 font-medium">
-                        {b.room_type_name || 'Standard'}
-                      </td>
-
-                      <td className="py-3 px-4 align-top">
-                        {parsedPrice.total !== null ? (
-                          <div>
-                            <div className="font-extrabold text-emerald-900">
-                              {parsedPrice.total.toLocaleString()}
-                            </div>
-                            {parsedPrice.steps.length > 1 && (
-                              <div className="text-[10px] font-mono text-emerald-700">
-                                {parsedPrice.cleanExpression}
+                      {/* Col 4: Price / Payments */}
+                      <td className="py-3.5 px-4 align-middle whitespace-nowrap">
+                        <div className="flex items-center gap-2">
+                          {parsedPrice.total !== null ? (
+                            <div>
+                              <div className="inline-flex items-center gap-1 font-extrabold text-xs text-emerald-950 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
+                                <DollarSign className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                <span>{parsedPrice.total.toLocaleString()}</span>
                               </div>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-slate-400">—</span>
-                        )}
+                              {parsedPrice.steps.length > 1 && (
+                                <div
+                                  className="text-[10px] font-mono font-semibold text-emerald-700 mt-1 max-w-[130px] truncate"
+                                  title={parsedPrice.cleanExpression || ''}
+                                >
+                                  {parsedPrice.cleanExpression}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400 italic">No payment</span>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenDetail(b, { quickPayment: true });
+                            }}
+                            title="Record an extension or hotel change payment (+)"
+                            className="px-2 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold inline-flex items-center gap-0.5 shadow-2xs transition cursor-pointer"
+                          >
+                            <Plus className="w-2.5 h-2.5" />
+                            <span>Pay</span>
+                          </button>
+                        </div>
                       </td>
 
-                      <td className="py-3 px-4 align-top">
+                      {/* Col 6: Status */}
+                      <td className="py-3.5 px-4 align-middle whitespace-nowrap">
                         <span
-                          className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${getStatusBadge(
+                          className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full border whitespace-nowrap shadow-2xs ${getStatusBadge(
                             b.status
                           )}`}
                         >
-                          {b.status}
+                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusDotClass}`} />
+                          <span>{b.status}</span>
                         </span>
                       </td>
 
-                      <td className="py-3 px-4 align-top text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
+                      {/* Col 6: Quick Actions */}
+                      <td className="py-3.5 px-4 align-middle text-right whitespace-nowrap">
+                        <div className="inline-flex flex-col items-stretch justify-center gap-1 min-w-[96px]">
                           {b.status === 'Confirmed' && (
                             <button
                               type="button"
                               disabled={updatingStatusId === b.id}
                               onClick={(e) => handleQuickStatusUpdate(e, b, 'Checked In')}
-                              className="px-2 py-1 text-[10px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition cursor-pointer"
+                              className="w-full px-2.5 py-1 text-[11px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-2xs inline-flex items-center justify-center gap-1 transition cursor-pointer disabled:opacity-50"
                             >
-                              Check In
+                              <CheckCircle2 className="w-3 h-3 shrink-0" />
+                              <span>{updatingStatusId === b.id ? '...' : 'Check In'}</span>
                             </button>
                           )}
                           {b.status === 'Checked In' && (
@@ -1200,9 +1375,10 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                               type="button"
                               disabled={updatingStatusId === b.id}
                               onClick={(e) => handleQuickStatusUpdate(e, b, 'Checked Out')}
-                              className="px-2 py-1 text-[10px] font-bold text-white bg-slate-800 hover:bg-slate-900 rounded-lg transition cursor-pointer"
+                              className="w-full px-2.5 py-1 text-[11px] font-bold text-white bg-slate-800 hover:bg-slate-900 rounded-lg shadow-2xs inline-flex items-center justify-center gap-1 transition cursor-pointer disabled:opacity-50"
                             >
-                              Check Out
+                              <LogOut className="w-3 h-3 shrink-0" />
+                              <span>{updatingStatusId === b.id ? '...' : 'Check Out'}</span>
                             </button>
                           )}
                           <button
@@ -1212,9 +1388,10 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                               handleOpenDetail(b, { addRoommate: true });
                             }}
                             title="Add another client to this room"
-                            className="px-2 py-1 text-[10px] font-bold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg transition cursor-pointer"
+                            className="w-full px-2.5 py-1 text-[11px] font-bold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg inline-flex items-center justify-center gap-1 transition cursor-pointer"
                           >
-                            + Client
+                            <UserPlus className="w-3 h-3 text-teal-700 shrink-0" />
+                            <span>+ Client</span>
                           </button>
                           <button
                             type="button"
@@ -1223,9 +1400,10 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                               handleOpenDetail(b, { changeHotel: true });
                             }}
                             title="Change / Add Hotel on Same Card"
-                            className="px-2 py-1 text-[10px] font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition cursor-pointer"
+                            className="w-full px-2.5 py-1 text-[11px] font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg inline-flex items-center justify-center gap-1 transition cursor-pointer"
                           >
-                            + Hotel
+                            <ArrowRightLeft className="w-3 h-3 text-indigo-600 shrink-0" />
+                            <span>+ Hotel</span>
                           </button>
                           <button
                             type="button"
@@ -1233,9 +1411,11 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
                               e.stopPropagation();
                               handleOpenDetail(b);
                             }}
-                            className="p-1 text-slate-400 hover:text-teal-700 rounded-lg hover:bg-slate-100 transition cursor-pointer"
+                            title="Open Full Booking Details"
+                            className="w-full px-2.5 py-1 text-[11px] font-semibold text-slate-600 bg-slate-50 hover:bg-slate-100 hover:text-teal-700 border border-slate-200/80 rounded-lg inline-flex items-center justify-center gap-1 transition cursor-pointer"
                           >
-                            <Eye className="w-4 h-4" />
+                            <Eye className="w-3 h-3 shrink-0" />
+                            <span>View</span>
                           </button>
                         </div>
                       </td>
@@ -1282,6 +1462,102 @@ export const HotelsView: React.FC<HotelsViewProps> = ({
         }}
         onOpenClient={onOpenClient}
       />
+
+      {/* Floating Batch Selection & Delete Bar */}
+      {selectedBookingIds.length > 0 && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 bg-slate-900 text-white px-4 py-3 rounded-2xl border border-slate-700 shadow-2xl flex items-center justify-between gap-4 w-[calc(100%-2rem)] max-w-xl animate-in slide-in-from-bottom-3 duration-200">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="bg-teal-500/20 text-teal-300 border border-teal-400/30 text-xs font-bold px-2.5 py-1 rounded-full shrink-0">
+              {selectedBookingIds.length} Selected
+            </span>
+            <span className="text-xs text-slate-300 truncate hidden sm:inline">
+              Ready for batch deletion
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleSelectAllVisible}
+              className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold transition cursor-pointer"
+            >
+              {isAllVisibleSelected ? 'Deselect All' : `Select All (${filteredBookings.length})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedBookingIds([])}
+              className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition cursor-pointer"
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              onClick={() => setBatchDeleteModalOpen(true)}
+              className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-xs inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete ({selectedBookingIds.length})</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Batch Delete Confirmation Modal */}
+      {batchDeleteModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs animate-in fade-in duration-150"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !batchDeleting) setBatchDeleteModalOpen(false);
+          }}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-6 space-y-4"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3.5">
+              <div className="w-11 h-11 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Delete {selectedBookingIds.length} Selected Hotel Booking{selectedBookingIds.length === 1 ? '' : 's'}?
+                </h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  This will permanently remove the <strong>{selectedBookingIds.length}</strong> selected hotel booking{selectedBookingIds.length === 1 ? '' : 's'} and automatically clean up their linked check-out tasks from the Calendar.
+                </p>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={batchDeleting}
+                onClick={() => setBatchDeleteModalOpen(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={batchDeleting}
+                onClick={handleConfirmBatchDelete}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-xs inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer disabled:opacity-50"
+              >
+                {batchDeleting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {batchDeleting
+                    ? 'Deleting...'
+                    : `Yes, Delete ${selectedBookingIds.length} Booking${selectedBookingIds.length === 1 ? '' : 's'}`}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

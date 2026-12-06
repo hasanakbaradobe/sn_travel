@@ -1945,6 +1945,29 @@ apiRouter.delete('/hotel-bookings/:id', async (req: Request, res: Response) => {
   return res.json({ success: true, message: 'Hotel booking deleted successfully' });
 });
 
+apiRouter.post('/hotel-bookings/batch-delete', async (req: Request, res: Response) => {
+  const currentUser = (req as any).user;
+  const { bookingIds } = req.body;
+  if (!Array.isArray(bookingIds) || bookingIds.length === 0) {
+    return res.status(400).json({ error: 'Please select at least one hotel booking to delete' });
+  }
+
+  let deletedCount = 0;
+  for (const rawId of bookingIds) {
+    const id = parsePositiveId(String(rawId));
+    if (id) {
+      const ok = await dbService.deleteHotelBooking(id, currentUser.id);
+      if (ok) deletedCount++;
+    }
+  }
+
+  return res.json({
+    success: true,
+    deletedCount,
+    message: `Deleted ${deletedCount} hotel booking${deletedCount === 1 ? '' : 's'} successfully`,
+  });
+});
+
 // --------------------------------------------------------------------------
 // Recurring Visa Follow-up System Endpoints
 // --------------------------------------------------------------------------
