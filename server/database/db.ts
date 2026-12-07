@@ -2736,11 +2736,17 @@ export const dbService = {
     }
     if (filters?.search) {
       const q = filters.search.toLowerCase().trim();
+      const qClean = q.replace(/^#/, '');
       list = list.filter(a => {
         const client = clientById.get(a.client_id);
         const vt = vtById.get(a.visa_type_id);
         return a.application_id.toLowerCase().includes(q) ||
-          (client && (client.full_name.toLowerCase().includes(q) || client.passport_number.toLowerCase().includes(q))) ||
+          String(a.client_id) === qClean ||
+          (client && (
+            client.full_name.toLowerCase().includes(q) ||
+            client.passport_number.toLowerCase().includes(q) ||
+            String(client.client_id || '').toLowerCase().includes(qClean)
+          )) ||
           (vt && vt.name.toLowerCase().includes(q));
       });
     }

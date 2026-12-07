@@ -146,8 +146,11 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
 
     const q = debouncedSearch.toLowerCase().trim();
     if (q) {
+      const qClean = q.replace(/^#/, '');
       list = list.filter(
         (a) =>
+          (a.client_code && String(a.client_code).toLowerCase().includes(qClean)) ||
+          (a.client_id && String(a.client_id) === qClean) ||
           (a.application_id && a.application_id.toLowerCase().includes(q)) ||
           (a.client_name && a.client_name.toLowerCase().includes(q)) ||
           (a.passport_number && a.passport_number.toLowerCase().includes(q)) ||
@@ -299,7 +302,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
             type="text"
             value={localSearch}
             onChange={(e) => setLocalSearch(e.target.value)}
-            placeholder="Search by APP ID, client name, passport..."
+            placeholder="Search by Client ID, APP ID, client name, passport..."
             className="w-full pl-9 pr-4 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
           />
         </div>

@@ -154,12 +154,14 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
 
     const query = debouncedSearch.toLowerCase().trim();
     if (query) {
+      const queryClean = query.replace(/^#/, '');
       result = result.filter(
         (c) =>
           Boolean(
+            (c.client_id && String(c.client_id).toLowerCase().includes(queryClean)) ||
+            String(c.id) === queryClean ||
             (c.full_name && c.full_name.toLowerCase().includes(query)) ||
             (c.passport_number && c.passport_number.toLowerCase().includes(query)) ||
-            (c.client_id && c.client_id.toLowerCase().includes(query)) ||
             (c.country && c.country.toLowerCase().includes(query)) ||
             (c.phone && c.phone.includes(query)) ||
             (c.email && c.email.toLowerCase().includes(query))

@@ -50,8 +50,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
     if (search.trim()) {
       const q = search.toLowerCase().trim();
+      const qClean = q.replace(/^#/, '');
       list = list.filter(
         (t) =>
+          (t.client_code && String(t.client_code).toLowerCase().includes(qClean)) ||
+          (t.client_id && String(t.client_id) === qClean) ||
           t.title.toLowerCase().includes(q) ||
           (t.client_name && t.client_name.toLowerCase().includes(q)) ||
           (t.description && t.description.toLowerCase().includes(q))
@@ -99,7 +102,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search tasks, client names..."
+            placeholder="Search by Client ID, tasks, client names..."
             className="w-full pl-9 pr-4 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
           />
         </div>
