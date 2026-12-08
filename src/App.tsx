@@ -592,6 +592,11 @@ export default function App() {
     const task = tasks.find((t) => t.id === taskId) || fallbackTask;
     if (!task) return;
 
+    // Upcoming Client tasks cannot be marked as completed (they can only be removed by changing status or deleting the application)
+    if (/^Upcoming Client\s*-/i.test(task.title || '')) {
+      return;
+    }
+
     const isFollowUpTask =
       (task.title || '').startsWith('[Follow-up]') ||
       followUps.some((f) => Number(f.task_id) === Number(task.id));
@@ -830,6 +835,9 @@ export default function App() {
 
   // Direct toggle for application collection date event on calendar
   const handleToggleApplicationDelivery = async (app: VisaApplication) => {
+    if (app.status === 'Upcoming') {
+      return;
+    }
     if (app.status === 'Returned') {
       let prevStatus: ApplicationStatus = 'Pending Collection';
       try {

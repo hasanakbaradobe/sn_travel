@@ -315,6 +315,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     }
   };
 
+  const isUpcomingClientEvent = (ev: CalendarEvent): boolean =>
+    ev.applicationStatus === 'Upcoming' || /^Upcoming Client\s*-/i.test(ev.title || '');
+
   const renderQuickStatusControls = (ev: CalendarEvent, theme: 'dark' | 'light' | 'compact' = 'light') => {
     const isEligibleTask =
       (!!ev.applicationId || !!ev.taskId) &&
@@ -833,8 +836,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         subtitle: finalClientName ? `${finalClientName} (${passportNum || finalClientCode || ''})` : undefined,
         date: cleanDate(t.due_date),
         priority: t.priority,
-        status: t.status,
-        isCompleted: t.status === 'Completed',
+        status: isUpcomingTask ? 'Pending' : t.status,
+        isCompleted: isUpcomingTask ? false : t.status === 'Completed',
         clientId: finalClientId,
         clientName: finalClientName,
         clientCode: finalClientCode,
@@ -842,7 +845,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         passportNumber: passportNum || undefined,
         applicationId: linkedApp?.id || (t.application_id && appById.has(t.application_id) ? t.application_id : undefined),
         applicationCode: t.application_code || linkedApp?.application_id || undefined,
-        applicationStatus: effectiveAppStatus,
+        applicationStatus: effectiveAppStatus || (isUpcomingTask ? 'Upcoming' : undefined),
         assignedUserName: t.assigned_user_name || undefined,
         taskId: t.id,
         rawTask: t,
@@ -1361,8 +1364,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       </div>
                     )}
 
-                    {/* Toggle Checkbox */}
-                    {ev.taskId ? (
+                    {/* Toggle Checkbox (Hidden for Upcoming Client tasks) */}
+                    {isUpcomingClientEvent(ev) ? (
+                      <div
+                        className="w-5 h-5 rounded-md bg-sky-500/20 border border-sky-400/40 flex items-center justify-center shrink-0 mt-0.5"
+                        title="Upcoming Client — change application status or delete application to remove"
+                      >
+                        <CalendarIcon className="w-3.5 h-3.5 text-sky-400" />
+                      </div>
+                    ) : ev.taskId ? (
                       <button
                         type="button"
                         onClick={() => ev.taskId && onToggleTask(ev.taskId)}
@@ -1591,7 +1601,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       </button>
                     )}
 
-                    {ev.taskId && onDeleteTask && (
+                    {!isUpcomingClientEvent(ev) && ev.taskId && onDeleteTask && (
                       <button
                         type="button"
                         onClick={() => {
@@ -1611,7 +1621,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       </button>
                     )}
 
-                    {!ev.taskId && ev.rawApp && (
+                    {!isUpcomingClientEvent(ev) && !ev.taskId && ev.rawApp && (
                       <button
                         type="button"
                         onClick={() => {
@@ -1960,7 +1970,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                             <GripVertical className="hidden sm:block w-3 h-3 text-slate-400 group-hover/pill:text-sky-600 mt-0.5 shrink-0 opacity-0 group-hover/pill:opacity-100 transition" />
                           )}
 
-                          {ev.taskId ? (
+                          {isUpcomingClientEvent(ev) ? (
+                            <CalendarIcon className="hidden sm:block w-3 h-3 text-sky-600 mt-0.5 shrink-0" />
+                          ) : ev.taskId ? (
                             <button
                               type="button"
                               onClick={(e) => {
@@ -2137,7 +2149,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                                 <GripVertical className="hidden sm:block w-3.5 h-3.5 text-slate-400 group-hover/weekpill:text-sky-600 mt-0.5 shrink-0 opacity-40 group-hover/weekpill:opacity-100 transition" />
                               )}
 
-                              {ev.taskId ? (
+                              {isUpcomingClientEvent(ev) ? (
+                                <CalendarIcon className="w-3.5 h-3.5 text-sky-600 mt-0.5 shrink-0" />
+                              ) : ev.taskId ? (
                                 <button
                                   onClick={() => ev.taskId && onToggleTask(ev.taskId)}
                                   className="mt-0.5 shrink-0 cursor-pointer"
@@ -2243,7 +2257,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   }`}
                 >
                   <div className="flex items-start sm:items-center gap-3">
-                    {ev.taskId ? (
+                    {isUpcomingClientEvent(ev) ? (
+                      <div
+                        className="mt-0.5 sm:mt-0 w-5 h-5 rounded-md bg-sky-100 border border-sky-200 flex items-center justify-center shrink-0"
+                        title="Upcoming Client — change application status or delete application to remove"
+                      >
+                        <CalendarIcon className="w-3.5 h-3.5 text-sky-700" />
+                      </div>
+                    ) : ev.taskId ? (
                       <button
                         onClick={() => ev.taskId && onToggleTask(ev.taskId)}
                         className="mt-0.5 sm:mt-0 text-slate-400 hover:text-emerald-600 transition cursor-pointer shrink-0"
@@ -2299,6 +2320,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
                   <div className="pt-2.5 sm:pt-0 border-t border-slate-200/70 sm:border-t-0 flex items-center gap-2 flex-wrap justify-between sm:justify-end">
                     {renderQuickStatusControls(ev, 'light')}
+                    {isUpcomingClientEvent(ev) && ev.applicationId && onOpenStatusModal && (
+                      <button
+                        type="button"
+                        onClick={() => ev.applicationId && onOpenStatusModal(ev.applicationId)}
+                        className="px-3 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-xl text-xs font-semibold transition cursor-pointer"
+                      >
+                        Change Status
+                      </button>
+                    )}
                     {ev.passportNumber && (
                       <button
                         type="button"
@@ -2380,7 +2410,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     }`}
                   >
                     <div className="flex items-start gap-3">
-                      {ev.taskId ? (
+                      {isUpcomingClientEvent(ev) ? (
+                        <div
+                          className="mt-1 w-5 h-5 rounded-md bg-sky-100 border border-sky-200 flex items-center justify-center shrink-0"
+                          title="Upcoming Client — change application status or delete application to remove"
+                        >
+                          <CalendarIcon className="w-3.5 h-3.5 text-sky-700" />
+                        </div>
+                      ) : ev.taskId ? (
                         <button
                           onClick={() => ev.taskId && onToggleTask(ev.taskId)}
                           className="mt-1 text-slate-400 hover:text-emerald-600 transition shrink-0 cursor-pointer"
@@ -2474,6 +2511,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
                     <div className="w-full sm:w-auto pt-2.5 sm:pt-0 border-t border-slate-100 sm:border-t-0 flex items-center gap-2 self-end sm:self-auto flex-wrap justify-between sm:justify-end">
                       {renderQuickStatusControls(ev, 'light')}
+                      {isUpcomingClientEvent(ev) && ev.applicationId && onOpenStatusModal && (
+                        <button
+                          type="button"
+                          onClick={() => ev.applicationId && onOpenStatusModal(ev.applicationId)}
+                          className="px-2.5 py-1 text-xs font-semibold text-sky-800 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition cursor-pointer"
+                        >
+                          Change Status
+                        </button>
+                      )}
                       {priorityBadge && (
                         <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${priorityBadge.bg}`}>
                           {ev.priority}
@@ -2629,9 +2675,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         : 'bg-slate-50/90 border-slate-200/90 hover:border-slate-300'
                     }`}
                   >
-                    {/* Top Section: Checkbox, Avatar, Title, Subtitle, Quick Status Controls */}
+                    {/* Top Section: Checkbox (or Upcoming Icon), Avatar, Title, Subtitle, Quick Status Controls */}
                     <div className="flex items-start gap-2.5 min-w-0">
-                      {ev.taskId ? (
+                      {isUpcomingClientEvent(ev) ? (
+                        <div
+                          className="mt-0.5 w-5 h-5 rounded-md bg-sky-100 border border-sky-200 flex items-center justify-center shrink-0"
+                          title="Upcoming Client — cannot be marked completed; change application status or delete application to remove"
+                        >
+                          <CalendarIcon className="w-3.5 h-3.5 text-sky-700" />
+                        </div>
+                      ) : ev.taskId ? (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -2709,7 +2762,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Bottom Action Bar: Passport Copy + Client / Hotel Actions (div:nth-of-type(2)) */}
+                    {/* Bottom Action Bar: Passport Copy + Status / Client / Hotel Actions (div:nth-of-type(2)) */}
                     <div className="pt-2.5 border-t border-slate-200/80 flex items-center justify-between gap-2 flex-wrap">
                       {ev.passportNumber && (
                         <button
@@ -2733,6 +2786,20 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                               <span className="font-mono">{ev.passportNumber}</span>
                             </>
                           )}
+                        </button>
+                      )}
+                      {isUpcomingClientEvent(ev) && ev.applicationId && onOpenStatusModal && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const appId = ev.applicationId!;
+                            setSelectedDate(null);
+                            onOpenStatusModal(appId);
+                          }}
+                          className="px-3 py-1.5 bg-sky-50 border border-sky-200 text-sky-800 hover:bg-sky-100 rounded-xl text-xs font-bold cursor-pointer transition active:scale-95"
+                        >
+                          Change Status
                         </button>
                       )}
                       {ev.rawBooking && (

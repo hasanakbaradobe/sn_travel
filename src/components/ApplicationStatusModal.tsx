@@ -8,10 +8,16 @@ import {
   AlertCircle,
   AlertTriangle,
   Sparkles,
+  Plane,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { ApplicationStatus, ALL_APPLICATION_STATUSES, VisaApplication } from '../types';
 import { STATUS_CONFIG } from '../utils/status';
+import {
+  parseFlightSchedule,
+  buildNotesWithFlightSchedule,
+  stripFlightScheduleTags,
+} from '../utils/flightSchedule';
 
 interface ApplicationStatusModalProps {
   isOpen: boolean;
@@ -28,6 +34,10 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
 }) => {
   const [currentStatus, setCurrentStatus] = useState<ApplicationStatus>('Upcoming');
   const [deliveryDate, setDeliveryDate] = useState<string>('');
+  const [flightDepartureDate, setFlightDepartureDate] = useState<string>('');
+  const [flightDepartureTime, setFlightDepartureTime] = useState<string>('');
+  const [flightArrivalDate, setFlightArrivalDate] = useState<string>('');
+  const [flightArrivalTime, setFlightArrivalTime] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,8 +56,20 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
   useEffect(() => {
     if (application && isOpen) {
       setCurrentStatus(application.status);
-      setDeliveryDate(application.delivery_date ? String(application.delivery_date).slice(0, 10) : '');
-      setNotes(application.notes || '');
+      const parsedFlight = parseFlightSchedule(
+        application.notes,
+        application.status === 'Upcoming' ? application.delivery_date : null
+      );
+      setFlightDepartureDate(parsedFlight.departureDate);
+      setFlightDepartureTime(parsedFlight.departureTime);
+      setFlightArrivalDate(parsedFlight.arrivalDate);
+      setFlightArrivalTime(parsedFlight.arrivalTime);
+      setDeliveryDate(
+        application.status !== 'Upcoming' && application.delivery_date
+          ? String(application.delivery_date).slice(0, 10)
+          : ''
+      );
+      setNotes(parsedFlight.cleanNotes || '');
       setError(null);
       setShowReturnedWarning(false);
     }
@@ -82,17 +104,30 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
   const performSave = async () => {
     setSubmitting(true);
     try {
-      const effectiveDeliveryDate = isPrepOrReviewStatus
-        ? null
-        : currentStatus === 'Upcoming' || isDateRequiredStatus || isOnlineReviewCompleted || currentStatus === 'Rejected'
-        ? deliveryDate || null
-        : deliveryDate || null;
+      const effectiveDeliveryDate =
+        currentStatus === 'Upcoming'
+          ? flightArrivalDate || null
+          : isPrepOrReviewStatus
+          ? null
+          : isDateRequiredStatus || isOnlineReviewCompleted || currentStatus === 'Rejected'
+          ? deliveryDate || null
+          : deliveryDate || null;
+
+      const finalNotes =
+        currentStatus === 'Upcoming'
+          ? buildNotesWithFlightSchedule(notes.trim(), {
+              departureDate: flightDepartureDate,
+              departureTime: flightDepartureTime,
+              arrivalDate: flightArrivalDate,
+              arrivalTime: flightArrivalTime,
+            })
+          : stripFlightScheduleTags(notes).trim();
 
       const updatedApp = await api.updateApplicationStatus(
         application.id,
         currentStatus,
         effectiveDeliveryDate,
-        notes.trim()
+        finalNotes
       );
 
       onStatusUpdated(updatedApp);
@@ -119,11 +154,11 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
         }}
       />
       <div
-        className="relative bg-white rounded-2xl shadow-xl border border-slate-200 max-w-lg w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150 cursor-default"
+        className="relative bg-white rounded-2xl shadow-xl border border-slate-200 max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150 cursor-default"
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
           <div>
             <div className="text-xs text-sky-400 font-mono font-medium">{application.application_id}</div>
             <h2 className="font-bold text-base">Update Application Status</h2>
@@ -133,7 +168,7 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
           {error && (
             <div className="p-3 bg-red-50 text-red-700 text-xs rounded-lg flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -296,38 +331,184 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
               />
             </div>
           ) : currentStatus === 'Upcoming' ? (
-            <div className="p-4 bg-sky-50 border border-sky-200 rounded-xl space-y-2 animate-in fade-in duration-150">
-              <div className="flex items-center justify-between">
+            <div className="p-4 bg-sky-50 border border-sky-200 rounded-xl space-y-3 animate-in fade-in duration-150">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <label className="text-xs font-bold text-sky-950 flex items-center gap-1.5">
-                  <Calendar className="w-4 h-4 text-sky-600" />
-                  <span>Upcoming Client Date</span>
+                  <Plane className="w-4 h-4 text-sky-600" />
+                  <span>Flight Departure &amp; Arrival (Upcoming Client)</span>
                   <span className="text-[11px] font-normal text-sky-700">(Optional)</span>
                 </label>
                 <div className="flex items-center gap-2">
-                  {deliveryDate && (
+                  {(flightDepartureDate || flightDepartureTime || flightArrivalDate || flightArrivalTime) && (
                     <button
                       type="button"
-                      onClick={() => setDeliveryDate('')}
+                      onClick={() => {
+                        setFlightDepartureDate('');
+                        setFlightDepartureTime('');
+                        setFlightArrivalDate('');
+                        setFlightArrivalTime('');
+                      }}
                       className="text-[11px] text-sky-700 hover:text-sky-900 underline cursor-pointer"
                     >
                       Clear
                     </button>
                   )}
                   <span className="text-[10px] bg-sky-200 text-sky-900 font-semibold px-2 py-0.5 rounded-full flex items-center gap-1">
-                    <Sparkles className="w-2.5 h-2.5" /> Optional Calendar Task
+                    <Sparkles className="w-2.5 h-2.5" /> Arrival Syncs Calendar
                   </span>
                 </div>
               </div>
-              <p className="text-[11px] text-sky-800">
-                Optional: If you select a future date, this will automatically create/update task:{' '}
-                <strong className="font-semibold">Upcoming Client - {application.client_name || 'Client'}</strong> in the Calendar.
+              <p className="text-[11px] text-sky-800 leading-relaxed">
+                Optional: Set the client&apos;s flight departure and arrival schedule. The <strong>Arrival Date</strong> will serve as the <strong>Upcoming Client Date</strong> in the Calendar and will be displayed under the <strong>Upcoming</strong> status tag.
               </p>
-              <input
-                type="date"
-                value={deliveryDate}
-                onChange={(e) => setDeliveryDate(e.target.value)}
-                className="w-full px-3 py-2 bg-white border border-sky-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
-              />
+
+              {/* Flight Departure Date & Time */}
+              <div className="p-2.5 bg-white/90 border border-sky-200/80 rounded-lg space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">
+                    Flight Departure (Optional)
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                      Departure Date
+                    </label>
+                    <input
+                      type="date"
+                      value={flightDepartureDate}
+                      onChange={(e) => setFlightDepartureDate(e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-white border border-sky-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                      Departure Time (24-Hour)
+                    </label>
+                    <div className="flex items-center gap-1 bg-white border border-sky-300 rounded-lg px-2 py-1 focus-within:ring-2 focus-within:ring-sky-500">
+                      <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0 mr-0.5" />
+                      <select
+                        aria-label="Departure Hour (24h)"
+                        value={flightDepartureTime ? flightDepartureTime.split(':')[0] || '' : ''}
+                        onChange={(e) => {
+                          const h = e.target.value;
+                          if (!h) {
+                            setFlightDepartureTime('');
+                          } else {
+                            const m = flightDepartureTime ? flightDepartureTime.split(':')[1] || '00' : '00';
+                            setFlightDepartureTime(`${h}:${m}`);
+                          }
+                        }}
+                        className="bg-transparent font-mono font-bold text-xs text-slate-900 focus:outline-none cursor-pointer flex-1 text-center"
+                      >
+                        <option value="">HH</option>
+                        {Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0')).map((h) => (
+                          <option key={h} value={h}>
+                            {h}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="font-mono font-bold text-slate-400">:</span>
+                      <select
+                        aria-label="Departure Minute"
+                        value={flightDepartureTime ? flightDepartureTime.split(':')[1] || '00' : ''}
+                        onChange={(e) => {
+                          const m = e.target.value;
+                          const h = flightDepartureTime ? flightDepartureTime.split(':')[0] || '00' : '00';
+                          if (!m && !flightDepartureTime) {
+                            setFlightDepartureTime('');
+                          } else {
+                            setFlightDepartureTime(`${h}:${m || '00'}`);
+                          }
+                        }}
+                        className="bg-transparent font-mono font-bold text-xs text-slate-900 focus:outline-none cursor-pointer flex-1 text-center"
+                      >
+                        <option value="">MM</option>
+                        {Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0')).map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="text-[10px] font-bold text-slate-400 ml-0.5">24H</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Flight Arrival Date & Time (Upcoming Client Date) */}
+              <div className="p-2.5 bg-white/90 border border-sky-300 rounded-lg space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-sky-900 uppercase tracking-wider">
+                    Flight Arrival — Upcoming Client Date (Optional)
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-semibold text-sky-800 mb-0.5">
+                      Arrival Date (Upcoming Date)
+                    </label>
+                    <input
+                      type="date"
+                      value={flightArrivalDate}
+                      onChange={(e) => setFlightArrivalDate(e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-white border border-sky-400 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-sky-800 mb-0.5">
+                      Arrival Time (24-Hour)
+                    </label>
+                    <div className="flex items-center gap-1 bg-white border border-sky-400 rounded-lg px-2 py-1 focus-within:ring-2 focus-within:ring-sky-500">
+                      <Clock className="w-3.5 h-3.5 text-sky-600 shrink-0 mr-0.5" />
+                      <select
+                        aria-label="Arrival Hour (24h)"
+                        value={flightArrivalTime ? flightArrivalTime.split(':')[0] || '' : ''}
+                        onChange={(e) => {
+                          const h = e.target.value;
+                          if (!h) {
+                            setFlightArrivalTime('');
+                          } else {
+                            const m = flightArrivalTime ? flightArrivalTime.split(':')[1] || '00' : '00';
+                            setFlightArrivalTime(`${h}:${m}`);
+                          }
+                        }}
+                        className="bg-transparent font-mono font-bold text-xs text-slate-900 focus:outline-none cursor-pointer flex-1 text-center"
+                      >
+                        <option value="">HH</option>
+                        {Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0')).map((h) => (
+                          <option key={h} value={h}>
+                            {h}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="font-mono font-bold text-sky-400">:</span>
+                      <select
+                        aria-label="Arrival Minute"
+                        value={flightArrivalTime ? flightArrivalTime.split(':')[1] || '00' : ''}
+                        onChange={(e) => {
+                          const m = e.target.value;
+                          const h = flightArrivalTime ? flightArrivalTime.split(':')[0] || '00' : '00';
+                          if (!m && !flightArrivalTime) {
+                            setFlightArrivalTime('');
+                          } else {
+                            setFlightArrivalTime(`${h}:${m || '00'}`);
+                          }
+                        }}
+                        className="bg-transparent font-mono font-bold text-xs text-slate-900 focus:outline-none cursor-pointer flex-1 text-center"
+                      >
+                        <option value="">MM</option>
+                        {Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0')).map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="text-[10px] font-bold text-sky-600 ml-0.5">24H</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           ) : isPrepOrReviewStatus && application.delivery_date ? (
             <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-center justify-between">

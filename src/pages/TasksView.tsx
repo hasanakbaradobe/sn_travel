@@ -157,7 +157,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
           <div className="p-8 text-center text-slate-400 text-xs">No tasks found.</div>
         ) : (
           filteredTasks.map((task) => {
-            const isCompleted = task.status === 'Completed';
+            const isUpcomingTask = /^Upcoming Client\s*-/i.test(task.title || '');
+            const isCompleted = !isUpcomingTask && task.status === 'Completed';
             const isDelivery = task.is_delivery_task === 1;
             const priorityBadge = getPriorityBadge(task.priority);
             const cleanDueDate = task.due_date ? String(task.due_date).slice(0, 10) : '';
@@ -169,16 +170,25 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 className="p-4 hover:bg-slate-50/80 transition flex items-start sm:items-center justify-between gap-4"
               >
                 <div className="flex items-start sm:items-center gap-3.5 flex-1 min-w-0">
-                  <button
-                    onClick={() => onToggleTask(task.id)}
-                    className={`mt-0.5 sm:mt-0 w-5 h-5 rounded border flex items-center justify-center transition shrink-0 ${
-                      isCompleted
-                        ? 'bg-emerald-600 border-emerald-600 text-white'
-                        : 'border-slate-300 hover:border-sky-600'
-                    }`}
-                  >
-                    {isCompleted && <CheckSquare className="w-3.5 h-3.5" />}
-                  </button>
+                  {isUpcomingTask ? (
+                    <div
+                      title="Upcoming Client task — can only be removed by changing application status or deleting the application"
+                      className="mt-0.5 sm:mt-0 w-5 h-5 rounded bg-sky-100 border border-sky-200 flex items-center justify-center shrink-0 text-sky-700"
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => onToggleTask(task.id)}
+                      className={`mt-0.5 sm:mt-0 w-5 h-5 rounded border flex items-center justify-center transition shrink-0 ${
+                        isCompleted
+                          ? 'bg-emerald-600 border-emerald-600 text-white'
+                          : 'border-slate-300 hover:border-sky-600'
+                      }`}
+                    >
+                      {isCompleted && <CheckSquare className="w-3.5 h-3.5" />}
+                    </button>
+                  )}
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
@@ -192,6 +202,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
                       {isDelivery && (
                         <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                           Delivery Task
+                        </span>
+                      )}
+                      {isUpcomingTask && (
+                        <span className="text-[10px] font-bold text-sky-800 bg-sky-50 px-2 py-0.5 rounded border border-sky-200">
+                          Upcoming Client
                         </span>
                       )}
                       {isOverdue && (
@@ -231,18 +246,20 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${priorityBadge.bg}`}>
                     {task.priority}
                   </span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      e.preventDefault();
-                      setTaskToDelete(task);
-                    }}
-                    className="p-1.5 text-slate-300 hover:text-red-600 rounded-lg transition"
-                    title="Delete Task"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {!isUpcomingTask && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        setTaskToDelete(task);
+                      }}
+                      className="p-1.5 text-slate-300 hover:text-red-600 rounded-lg transition"
+                      title="Delete Task"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
             );

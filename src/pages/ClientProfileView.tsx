@@ -41,6 +41,7 @@ import {
 import { api } from '../services/api';
 import { ClientProfileDetails, ApplicationStatus, Country, HotelBooking, FollowUp, Invoice, Task, User as UserType } from '../types';
 import { STATUS_CONFIG, getPriorityBadge } from '../utils/status';
+import { stripFlightScheduleTags } from '../utils/flightSchedule';
 import { CountrySelectSearch } from '../components/CountrySelectSearch';
 import { ClientAvatar } from '../components/ClientAvatar';
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
@@ -1668,9 +1669,9 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
                                   </div>
                                 )}
 
-                                {app.notes && (
+                                {stripFlightScheduleTags(app.notes) && (
                                   <p className="text-xs text-slate-600 bg-slate-50 px-3 py-2 rounded-lg border border-slate-100">
-                                    {app.notes}
+                                    {stripFlightScheduleTags(app.notes)}
                                   </p>
                                 )}
                               </div>
@@ -1913,18 +1914,27 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
                                 }`}
                               >
                                 <div className="flex items-start gap-3 min-w-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleToggleTask(task.id)}
-                                    title={isCompleted ? 'Mark as Pending' : 'Mark Task Completed'}
-                                    className={`w-5 h-5 mt-0.5 rounded border flex items-center justify-center shrink-0 transition cursor-pointer ${
-                                      isCompleted
-                                        ? 'bg-emerald-600 border-emerald-600 text-white'
-                                        : 'border-slate-300 hover:border-sky-600 bg-white'
-                                    }`}
-                                  >
-                                    {isCompleted && <CheckSquare className="w-3.5 h-3.5" />}
-                                  </button>
+                                  {/^Upcoming Client\s*-/i.test(task.title || '') ? (
+                                    <div
+                                      title="Upcoming Client — change application status or delete application to remove"
+                                      className="w-5 h-5 mt-0.5 rounded bg-sky-100 border border-sky-200 flex items-center justify-center shrink-0 text-sky-700"
+                                    >
+                                      <Calendar className="w-3.5 h-3.5" />
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleTask(task.id)}
+                                      title={isCompleted ? 'Mark as Pending' : 'Mark Task Completed'}
+                                      className={`w-5 h-5 mt-0.5 rounded border flex items-center justify-center shrink-0 transition cursor-pointer ${
+                                        isCompleted
+                                          ? 'bg-emerald-600 border-emerald-600 text-white'
+                                          : 'border-slate-300 hover:border-sky-600 bg-white'
+                                      }`}
+                                    >
+                                      {isCompleted && <CheckSquare className="w-3.5 h-3.5" />}
+                                    </button>
+                                  )}
 
                                   <div className="min-w-0">
                                     <div className="flex items-center gap-2 flex-wrap">
@@ -2304,9 +2314,9 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
                       </div>
                     ) : null}
 
-                    {app.notes && (
+                    {stripFlightScheduleTags(app.notes) && (
                       <p className="text-xs text-slate-600 bg-slate-50 p-3 rounded-lg border border-slate-100">
-                        {app.notes}
+                        {stripFlightScheduleTags(app.notes)}
                       </p>
                     )}
                   </div>
@@ -2624,16 +2634,25 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
                     className="p-4 flex items-center justify-between gap-3 hover:bg-slate-50 transition"
                   >
                     <div className="flex items-center gap-3">
-                      <button
-                        onClick={() => handleToggleTask(task.id)}
-                        className={`w-5 h-5 rounded border flex items-center justify-center transition ${
-                          isCompleted
-                            ? 'bg-emerald-600 border-emerald-600 text-white'
-                            : 'border-slate-300 hover:border-sky-600'
-                        }`}
-                      >
-                        {isCompleted && <CheckSquare className="w-3.5 h-3.5" />}
-                      </button>
+                      {/^Upcoming Client\s*-/i.test(task.title || '') ? (
+                        <div
+                          title="Upcoming Client — change application status or delete application to remove"
+                          className="w-5 h-5 rounded bg-sky-100 border border-sky-200 flex items-center justify-center shrink-0 text-sky-700"
+                        >
+                          <Calendar className="w-3.5 h-3.5" />
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => handleToggleTask(task.id)}
+                          className={`w-5 h-5 rounded border flex items-center justify-center transition ${
+                            isCompleted
+                              ? 'bg-emerald-600 border-emerald-600 text-white'
+                              : 'border-slate-300 hover:border-sky-600'
+                          }`}
+                        >
+                          {isCompleted && <CheckSquare className="w-3.5 h-3.5" />}
+                        </button>
+                      )}
 
                       <div>
                         <div

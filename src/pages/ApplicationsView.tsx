@@ -18,9 +18,16 @@ import {
   Check,
   FolderOpen,
   Loader2,
+  Plane,
 } from 'lucide-react';
 import { VisaApplication, ALL_APPLICATION_STATUSES, VisaType } from '../types';
 import { STATUS_CONFIG } from '../utils/status';
+import {
+  parseFlightSchedule,
+  formatFlightDate,
+  formatFlightTime24,
+  stripFlightScheduleTags,
+} from '../utils/flightSchedule';
 import { ClientAvatar } from '../components/ClientAvatar';
 import { BatchApplicationStatusModal } from '../components/BatchApplicationStatusModal';
 import { useDebounce } from '../hooks/useDebounce';
@@ -591,10 +598,11 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Row 3: Visa Type & Delivery Date (or Smart Missing File Note when status is File Missing) */}
+                  {/* Row 3: Visa Type & Delivery Date (or Smart Missing File Note / Smart Upcoming Flight Schedule) */}
                   {(() => {
                     const isFileMissing = app.status === 'File Missing';
-                    const rawComment = (app.notes || '').trim();
+                    const isUpcoming = app.status === 'Upcoming';
+                    const rawComment = stripFlightScheduleTags(app.notes).trim();
                     const fileMissingComment =
                       isFileMissing &&
                       rawComment !== '' &&
@@ -651,6 +659,95 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                                 <span>No missing file note yet</span>
                               </span>
                               <span className="underline shrink-0">+ Add Note</span>
+                            </button>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    if (isUpcoming) {
+                      const flight = parseFlightSchedule(app.notes, app.delivery_date);
+                      return (
+                        <div className="p-2.5 rounded-xl bg-sky-50/80 border border-sky-200 text-xs space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+                                Visa Category
+                              </span>
+                              <span className="font-semibold text-slate-800 truncate block mt-0.5">
+                                {app.visa_type_name || 'China Visa'}
+                              </span>
+                            </div>
+                            <span className="font-mono text-[11px] font-semibold text-slate-500 bg-white/90 px-2 py-0.5 rounded-md border border-sky-200/70 shrink-0">
+                              {app.application_id}
+                            </span>
+                          </div>
+
+                          {flight.hasFlightInfo ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenStatusModal(app.id)}
+                              className="w-full text-left rounded-xl bg-white hover:bg-sky-50/60 border border-sky-300 border-l-4 border-l-sky-600 p-2.5 shadow-xs transition active:scale-[0.99] cursor-pointer space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-100">
+                                <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-sky-800">
+                                  <Plane className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                                  <span>Upcoming Flight Schedule</span>
+                                </span>
+                                <span className="text-[10px] font-bold text-sky-700 bg-sky-100 px-1.5 py-0.5 rounded">
+                                  Edit
+                                </span>
+                              </div>
+
+                              {(flight.departureDate || flight.departureTime) && (
+                                <div className="flex items-center justify-between gap-2 pt-0.5">
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800 text-white text-[10px] font-extrabold tracking-wider uppercase shrink-0">
+                                    <Plane className="w-2.5 h-2.5 text-sky-300" />
+                                    <span>DEP</span>
+                                  </span>
+                                  <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                                    <span className="font-bold text-xs text-slate-800">
+                                      {formatFlightDate(flight.departureDate)}
+                                    </span>
+                                    {flight.departureTime && (
+                                      <span className="font-mono font-extrabold text-[11px] px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-900 border border-slate-300">
+                                        {formatFlightTime24(flight.departureTime)}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+
+                              {(flight.arrivalDate || flight.arrivalTime) && (
+                                <div className="flex items-center justify-between gap-2 pt-0.5">
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-600 text-white text-[10px] font-extrabold tracking-wider uppercase shrink-0">
+                                    <Plane className="w-2.5 h-2.5 text-white rotate-45" />
+                                    <span>ARR</span>
+                                  </span>
+                                  <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                                    <span className="font-extrabold text-xs text-sky-950">
+                                      {formatFlightDate(flight.arrivalDate)}
+                                    </span>
+                                    {flight.arrivalTime && (
+                                      <span className="font-mono font-extrabold text-[11px] px-1.5 py-0.5 rounded-md bg-sky-100 text-sky-950 border border-sky-300">
+                                        {formatFlightTime24(flight.arrivalTime)}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onOpenStatusModal(app.id)}
+                              className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white/90 hover:bg-sky-50 border border-dashed border-sky-300 text-[11px] font-semibold text-sky-700 transition cursor-pointer"
+                            >
+                              <span className="flex items-center gap-1.5 truncate">
+                                <Plane className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                                <span>Flight schedule not set (Optional)</span>
+                              </span>
+                              <span className="underline shrink-0">+ Set Flight</span>
                             </button>
                           )}
                         </div>
@@ -910,25 +1007,80 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                           )}
                         </div>
 
+                        {app.status === 'Upcoming' &&
+                          (() => {
+                            const flight = parseFlightSchedule(app.notes, app.delivery_date);
+                            if (!flight.hasFlightInfo) return null;
+                            return (
+                              <div
+                                onClick={() => onOpenStatusModal(app.id)}
+                                title="Click to update flight departure & arrival schedule"
+                                className="mt-2 rounded-xl bg-gradient-to-br from-sky-50/95 via-white to-sky-50/90 hover:from-sky-100/80 hover:to-sky-50 border border-sky-300 border-l-4 border-l-sky-600 px-2.5 py-2 min-w-[225px] max-w-[275px] whitespace-normal leading-snug cursor-pointer transition-all shadow-xs hover:shadow-md space-y-1.5"
+                              >
+                                {(flight.departureDate || flight.departureTime) && (
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800 text-white text-[10px] font-extrabold tracking-wider uppercase shrink-0">
+                                      <Plane className="w-2.5 h-2.5 text-sky-300 shrink-0" />
+                                      <span>DEP</span>
+                                    </span>
+                                    <div className="flex items-center gap-1.5 justify-end">
+                                      <span className="font-bold text-xs text-slate-800 whitespace-nowrap">
+                                        {formatFlightDate(flight.departureDate)}
+                                      </span>
+                                      {flight.departureTime && (
+                                        <span className="font-mono font-extrabold text-[11px] px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-900 border border-slate-300 whitespace-nowrap">
+                                          {formatFlightTime24(flight.departureTime)}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+                                {(flight.arrivalDate || flight.arrivalTime) && (
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-600 text-white text-[10px] font-extrabold tracking-wider uppercase shrink-0 shadow-2xs">
+                                      <Plane className="w-2.5 h-2.5 text-white rotate-45 shrink-0" />
+                                      <span>ARR</span>
+                                    </span>
+                                    <div className="flex items-center gap-1.5 justify-end">
+                                      <span className="font-extrabold text-xs text-sky-950 whitespace-nowrap">
+                                        {formatFlightDate(flight.arrivalDate)}
+                                      </span>
+                                      {flight.arrivalTime && (
+                                        <span className="font-mono font-extrabold text-[11px] px-1.5 py-0.5 rounded-md bg-sky-100 text-sky-950 border border-sky-300 whitespace-nowrap">
+                                          {formatFlightTime24(flight.arrivalTime)}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
+
                         {app.status === 'File Missing' &&
-                          app.notes &&
-                          app.notes.trim() !== '' &&
-                          !/^(Status changed from .+ to .+|Visa application created)$/i.test(
-                            app.notes.trim()
-                          ) && (
-                            <div
-                              onClick={() => onOpenStatusModal(app.id)}
-                              title={`Missing file note: ${app.notes.trim()}`}
-                              className="mt-1.5 text-[11px] font-medium text-rose-800 bg-rose-50/90 hover:bg-rose-100/80 border border-rose-200/80 rounded-lg px-2.5 py-1 max-w-[240px] whitespace-normal leading-snug break-words cursor-pointer transition"
-                            >
-                              {app.notes.trim()}
-                            </div>
-                          )}
+                          (() => {
+                            const cleanMissingNote = stripFlightScheduleTags(app.notes).trim();
+                            if (
+                              !cleanMissingNote ||
+                              /^(Status changed from .+ to .+|Visa application created)$/i.test(cleanMissingNote)
+                            ) {
+                              return null;
+                            }
+                            return (
+                              <div
+                                onClick={() => onOpenStatusModal(app.id)}
+                                title={`Missing file note: ${cleanMissingNote}`}
+                                className="mt-1.5 text-[11px] font-medium text-rose-800 bg-rose-50/90 hover:bg-rose-100/80 border border-rose-200/80 rounded-lg px-2.5 py-1 max-w-[240px] whitespace-normal leading-snug break-words cursor-pointer transition"
+                              >
+                                {cleanMissingNote}
+                              </div>
+                            );
+                          })()}
                       </td>
 
                       {/* Delivery Date */}
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        {app.delivery_date ? (
+                        {app.delivery_date && app.status !== 'Upcoming' ? (
                           <div className="inline-flex items-center gap-1.5 text-emerald-800 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                             <Calendar className="w-3.5 h-3.5 text-emerald-600" />
                             <span>{String(app.delivery_date).slice(0, 10)}</span>

@@ -3532,6 +3532,8 @@ export const dbService = {
       appsByClientId.set(a.client_id, list);
     }
 
+    const reopenedTaskIds: number[] = [];
+
     store.tasks = store.tasks.filter(t => {
       const isUpcomingTask = /^Upcoming Client\s*-/i.test(t.title || '');
       if (!isUpcomingTask) return true;
@@ -3541,10 +3543,18 @@ export const dbService = {
         (t.client_id ? (appsByClientId.get(t.client_id) || [])[0] : undefined);
 
       // Keep only if there is a linked application that is still 'Upcoming' and has a delivery_date
-      if (linkedApp && (linkedApp.status !== 'Upcoming' || !linkedApp.delivery_date)) {
+      if (!linkedApp || linkedApp.status !== 'Upcoming' || !linkedApp.delivery_date) {
         removedTaskIds.push(t.id);
         storeModified = true;
         return false;
+      }
+
+      // Upcoming Client tasks cannot be marked as Completed
+      if (t.status === 'Completed') {
+        t.status = 'Pending';
+        t.completed_at = null;
+        reopenedTaskIds.push(t.id);
+        storeModified = true;
       }
       return true;
     });
@@ -3562,6 +3572,12 @@ export const dbService = {
           await activePool.query(
             `DELETE FROM tasks WHERE id IN (${removedTaskIds.map(() => '?').join(',')})`,
             removedTaskIds
+          ).catch(() => {});
+        }
+        if (reopenedTaskIds.length > 0) {
+          await activePool.query(
+            `UPDATE tasks SET status = 'Pending', completed_at = NULL WHERE id IN (${reopenedTaskIds.map(() => '?').join(',')})`,
+            reopenedTaskIds
           ).catch(() => {});
         }
       });
@@ -3738,7 +3754,11 @@ export const dbService = {
     if (data.due_date !== undefined) task.due_date = data.due_date;
     if (data.priority !== undefined) task.priority = data.priority;
     const wasCompleted = task.status === 'Completed';
-    if (data.status !== undefined) {
+    const isUpcomingClientTask = /^Upcoming Client\s*-/i.test(task.title || '');
+    if (isUpcomingClientTask) {
+      task.status = 'Pending';
+      task.completed_at = null;
+    } else if (data.status !== undefined) {
       task.status = data.status;
       task.completed_at = data.status === 'Completed' ? new Date().toISOString() : null;
     }
