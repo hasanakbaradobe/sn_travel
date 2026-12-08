@@ -318,6 +318,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const isUpcomingClientEvent = (ev: CalendarEvent): boolean =>
     ev.applicationStatus === 'Upcoming' || /^Upcoming Client\s*-/i.test(ev.title || '');
 
+  const isPendingCollectionEvent = (ev: CalendarEvent): boolean =>
+    !ev.isCompleted &&
+    (ev.applicationStatus === 'Pending Collection' ||
+      /^Pending Collection\s*-/i.test(ev.title || ''));
+
   const renderQuickStatusControls = (ev: CalendarEvent, theme: 'dark' | 'light' | 'compact' = 'light') => {
     const isEligibleTask =
       (!!ev.applicationId || !!ev.taskId) &&
@@ -1323,6 +1328,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               const priorityBadge = ev.priority ? getPriorityBadge(ev.priority) : null;
               const isOverdue = !ev.isCompleted && ev.date < todayStr;
               const isRejected = !ev.isCompleted && (ev.applicationStatus === 'Rejected' || /^Rejected\s*-/i.test(ev.title || ''));
+              const isPendingCollection = isPendingCollectionEvent(ev);
               const isDraggable = !!((ev.taskId || ev.applicationId) && !ev.isCompleted);
               const isBeingDragged = !!(ev.taskId && draggingTaskId === ev.taskId);
 
@@ -1344,6 +1350,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       ? 'bg-slate-900/40 border-slate-800 text-slate-500 opacity-60'
                       : isRejected
                       ? 'bg-rose-950/40 border-rose-700/70 border-l-4 border-l-rose-500 hover:border-rose-500'
+                      : isPendingCollection
+                      ? 'bg-gradient-to-r from-emerald-950/85 via-teal-950/70 to-slate-900/90 border-emerald-500/80 border-l-4 border-l-emerald-400 shadow-md ring-1 ring-emerald-400/25 hover:border-emerald-400'
                       : isOverdue
                       ? 'bg-rose-950/30 border-rose-800/60 hover:border-rose-600'
                       : ev.type === 'delivery'
@@ -1434,9 +1442,19 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
+                        {isPendingCollection && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500 text-slate-950 text-[10px] font-extrabold uppercase tracking-wider shadow-xs">
+                            <span className="w-1.5 h-1.5 rounded-full bg-slate-950 animate-pulse" />
+                            <span>Ready for Collection</span>
+                          </span>
+                        )}
                         <span
                           className={`font-semibold text-xs sm:text-sm leading-snug ${
-                            ev.isCompleted ? 'line-through text-slate-500' : 'text-white'
+                            ev.isCompleted
+                              ? 'line-through text-slate-500'
+                              : isPendingCollection
+                              ? 'text-emerald-200 font-bold'
+                              : 'text-white'
                           }`}
                         >
                           {ev.title}
@@ -1865,6 +1883,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               const hasRejectedEvent = cellEvents.some(
                 (ev) => !ev.isCompleted && (ev.applicationStatus === 'Rejected' || /^Rejected\s*-/i.test(ev.title || ''))
               );
+              const pendingCollectionCount = cellEvents.filter(isPendingCollectionEvent).length;
+              const hasPendingCollectionEvent = pendingCollectionCount > 0;
 
               return (
                 <div
@@ -1886,16 +1906,20 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       ? 'bg-sky-50/80 ring-2 ring-sky-600 inset-0 z-10'
                       : hasRejectedEvent
                       ? 'bg-rose-50/45 hover:bg-rose-50/70'
+                      : hasPendingCollectionEvent
+                      ? 'bg-emerald-50/60 hover:bg-emerald-50/90 ring-1 ring-inset ring-emerald-300/75'
                       : isToday
                       ? 'bg-amber-50/30'
                       : 'bg-white hover:bg-slate-50/70'
                   }`}
                 >
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center justify-between gap-1 mb-1">
                     <span
                       className={`text-[11px] sm:text-xs font-semibold px-1.5 sm:px-2 py-0.5 rounded-md sm:rounded-lg ${
                         isToday
                           ? 'bg-sky-700 text-white font-bold shadow-xs'
+                          : hasPendingCollectionEvent && cell.isCurrentMonth
+                          ? 'bg-emerald-700 text-white font-bold shadow-2xs'
                           : cell.isCurrentMonth
                           ? 'text-slate-800 font-bold'
                           : 'text-slate-400'
@@ -1905,9 +1929,29 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     </span>
 
                     {cellEvents.length > 0 && (
-                      <span className="text-[9px] sm:text-[10px] px-1 sm:px-1.5 py-0.2 bg-slate-100 text-slate-700 font-bold rounded-md">
-                        {cellEvents.length}
-                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {hasPendingCollectionEvent && (
+                          <span
+                            title={`${pendingCollectionCount} Ready for Collection`}
+                            className="hidden sm:inline-flex items-center gap-1 text-[9px] px-1.5 py-0.5 bg-emerald-600 text-white font-extrabold rounded-md shadow-2xs uppercase tracking-wider"
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                            <span>Ready</span>
+                          </span>
+                        )}
+                        <span
+                          className={`text-[9px] sm:text-[10px] px-1 sm:px-1.5 py-0.2 font-bold rounded-md flex items-center gap-0.5 ${
+                            hasPendingCollectionEvent
+                              ? 'bg-emerald-600 sm:bg-emerald-100 text-white sm:text-emerald-900 sm:border sm:border-emerald-300 shadow-2xs'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {hasPendingCollectionEvent && (
+                            <span className="sm:hidden w-1.5 h-1.5 rounded-full bg-white animate-pulse shrink-0" />
+                          )}
+                          <span>{cellEvents.length}</span>
+                        </span>
+                      </div>
                     )}
                   </div>
 
@@ -1916,6 +1960,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     {cellEvents.slice(0, 3).map((ev) => {
                       const isCompleted = ev.isCompleted;
                       const isRejected = !isCompleted && (ev.applicationStatus === 'Rejected' || /^Rejected\s*-/i.test(ev.title || ''));
+                      const isPendingCollection = isPendingCollectionEvent(ev);
                       const isDelivery = ev.type === 'delivery';
                       const isHotel = ev.type === 'hotel_checkout';
                       const isFollowUp = ev.type === 'followup';
@@ -1939,7 +1984,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                               setSelectedHotelBooking(ev.rawBooking);
                             }
                           }}
-                          title={ev.rawBooking ? 'Click to view hotel booking details' : isDraggable ? 'Drag onto any day to reschedule' : undefined}
+                          title={
+                            isPendingCollection
+                              ? `READY FOR COLLECTION: ${ev.title}`
+                              : ev.rawBooking
+                              ? 'Click to view hotel booking details'
+                              : isDraggable
+                              ? 'Drag onto any day to reschedule'
+                              : undefined
+                          }
                           className={`text-[9px] sm:text-[11px] px-1 py-0.5 sm:p-1.5 rounded sm:rounded-lg border text-left transition flex items-center sm:items-start gap-1 shadow-2xs group/pill select-none ${
                             isBeingDragged
                               ? 'opacity-25 scale-95 border-dashed border-sky-500 bg-sky-100'
@@ -1953,6 +2006,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                               ? 'bg-slate-100 border-slate-200 text-slate-400 line-through'
                               : isRejected
                               ? 'bg-rose-100/85 border-rose-300 border-l-2 sm:border-l-4 border-l-rose-500 text-rose-900 font-semibold'
+                              : isPendingCollection
+                              ? 'bg-gradient-to-r from-emerald-600 to-teal-600 border-emerald-700 border-l-2 sm:border-l-4 border-l-emerald-950 text-white font-bold shadow-xs ring-1 ring-emerald-500/30'
                               : isHotel
                               ? 'bg-teal-50 border-teal-300 text-teal-950 font-semibold'
                               : isFollowUp
@@ -1967,7 +2022,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           }`}
                         >
                           {isDraggable && (
-                            <GripVertical className="hidden sm:block w-3 h-3 text-slate-400 group-hover/pill:text-sky-600 mt-0.5 shrink-0 opacity-0 group-hover/pill:opacity-100 transition" />
+                            <GripVertical
+                              className={`hidden sm:block w-3 h-3 mt-0.5 shrink-0 opacity-0 group-hover/pill:opacity-100 transition ${
+                                isPendingCollection
+                                  ? 'text-emerald-200 group-hover/pill:text-white'
+                                  : 'text-slate-400 group-hover/pill:text-sky-600'
+                              }`}
+                            />
                           )}
 
                           {isUpcomingClientEvent(ev) ? (
@@ -1985,7 +2046,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                               {isCompleted ? (
                                 <CheckSquare className="w-3 h-3 text-emerald-600" />
                               ) : (
-                                <Square className="w-3 h-3 text-slate-400 hover:text-sky-600" />
+                                <Square
+                                  className={`w-3 h-3 ${
+                                    isPendingCollection
+                                      ? 'text-white/90 hover:text-white'
+                                      : 'text-slate-400 hover:text-sky-600'
+                                  }`}
+                                />
                               )}
                             </button>
                           ) : ev.rawBooking ? (
@@ -2011,13 +2078,23 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                                 e.stopPropagation();
                                 if (ev.rawApp && onToggleApplicationDelivery) onToggleApplicationDelivery(ev.rawApp);
                               }}
-                              className="hidden sm:inline-flex mt-0.5 shrink-0 cursor-pointer text-amber-500 hover:text-amber-600"
+                              className={`hidden sm:inline-flex mt-0.5 shrink-0 cursor-pointer ${
+                                isPendingCollection
+                                  ? 'text-white/90 hover:text-white'
+                                  : 'text-amber-500 hover:text-amber-600'
+                              }`}
                               title={isCompleted ? 'Returned' : 'Mark as Returned'}
                             >
                               {isCompleted ? (
                                 <CheckSquare className="w-3 h-3 text-amber-500" />
                               ) : (
-                                <Square className="w-3 h-3 text-slate-400 hover:text-amber-500" />
+                                <Square
+                                  className={`w-3 h-3 ${
+                                    isPendingCollection
+                                      ? 'text-white/90 hover:text-white'
+                                      : 'text-slate-400 hover:text-amber-500'
+                                  }`}
+                                />
                               )}
                             </button>
                           ) : (
@@ -2027,8 +2104,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           )}
 
                           {/* Mobile compact label vs Desktop full title */}
-                          <span className="sm:hidden truncate flex-1 font-semibold leading-tight">
-                            {mobileShortLabel}
+                          <span className="sm:hidden truncate flex-1 font-semibold leading-tight flex items-center gap-1">
+                            {isPendingCollection && (
+                              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse shrink-0" />
+                            )}
+                            <span className="truncate">{mobileShortLabel}</span>
                           </span>
                           <span className="hidden sm:inline truncate flex-1 font-medium">
                             {ev.title}
@@ -2118,6 +2198,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         const isDraggable = !!((ev.taskId || ev.applicationId) && !ev.isCompleted);
                         const isBeingDragged = !!(ev.taskId && draggingTaskId === ev.taskId);
                         const isRejected = !ev.isCompleted && (ev.applicationStatus === 'Rejected' || /^Rejected\s*-/i.test(ev.title || ''));
+                        const isPendingCollection = isPendingCollectionEvent(ev);
 
                         return (
                           <div
@@ -2137,6 +2218,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                                 ? 'bg-slate-100 border-slate-200 text-slate-400 line-through'
                                 : isRejected
                                 ? 'bg-rose-100/85 border-rose-300 border-l-4 border-l-rose-500 text-rose-900 font-semibold'
+                                : isPendingCollection
+                                ? 'bg-gradient-to-br from-emerald-50 via-teal-50/80 to-white border-emerald-400 border-l-4 border-l-emerald-600 text-emerald-950 font-bold shadow-xs ring-1 ring-emerald-500/20'
                                 : ev.type === 'delivery'
                                 ? 'bg-emerald-50 border-emerald-300 text-emerald-950 font-semibold'
                                 : ev.type === 'hotel_checkout'
@@ -2144,6 +2227,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                                 : 'bg-white border-slate-200 text-slate-900'
                             }`}
                           >
+                            {isPendingCollection && (
+                              <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] font-extrabold uppercase tracking-wider shadow-2xs">
+                                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                                <span>Ready for Collection</span>
+                              </div>
+                            )}
                             <div className="flex items-start gap-1.5">
                               {isDraggable && (
                                 <GripVertical className="hidden sm:block w-3.5 h-3.5 text-slate-400 group-hover/weekpill:text-sky-600 mt-0.5 shrink-0 opacity-40 group-hover/weekpill:opacity-100 transition" />
@@ -2247,12 +2336,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             ) : (
               (eventsByDate[formatLocalDate(currentDate)] || []).map((ev) => {
                 const isRejected = !ev.isCompleted && (ev.applicationStatus === 'Rejected' || /^Rejected\s*-/i.test(ev.title || ''));
+                const isPendingCollection = isPendingCollectionEvent(ev);
                 return (
                 <div
                   key={ev.id}
                   className={`p-3.5 sm:p-4 border rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition shadow-2xs ${
                     isRejected
                       ? 'bg-rose-50/75 border-rose-300 border-l-4 border-l-rose-500 hover:bg-rose-50'
+                      : isPendingCollection
+                      ? 'bg-gradient-to-br from-emerald-50 via-teal-50/70 to-white border-2 border-emerald-400 border-l-4 border-l-emerald-600 shadow-xs ring-2 ring-emerald-500/15'
                       : 'bg-slate-50 border-slate-200 hover:bg-white hover:border-sky-300'
                   }`}
                 >
@@ -2273,7 +2365,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         {ev.isCompleted ? (
                           <CheckSquare className="w-5 h-5 text-emerald-600" />
                         ) : (
-                          <Square className="w-5 h-5" />
+                          <Square className={`w-5 h-5 ${isPendingCollection ? 'text-emerald-600 hover:text-emerald-800' : ''}`} />
                         )}
                       </button>
                     ) : ev.rawBooking ? (
@@ -2297,7 +2389,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         {ev.isCompleted ? (
                           <CheckSquare className="w-5 h-5 text-amber-500" />
                         ) : (
-                          <Square className="w-5 h-5 text-slate-400 hover:text-amber-500" />
+                          <Square className={`w-5 h-5 ${isPendingCollection ? 'text-emerald-600 hover:text-emerald-800' : 'text-slate-400 hover:text-amber-500'}`} />
                         )}
                       </button>
                     ) : null}
@@ -2311,8 +2403,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       />
                     )}
                     <div className="min-w-0">
-                      <div className={`font-bold text-sm ${ev.isCompleted ? 'line-through text-slate-400' : 'text-slate-900'}`}>
-                        {ev.title}
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {isPendingCollection && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-2xs">
+                            <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                            <span>Ready for Collection</span>
+                          </span>
+                        )}
+                        <div className={`font-bold text-sm ${ev.isCompleted ? 'line-through text-slate-400' : isPendingCollection ? 'text-emerald-950 font-extrabold' : 'text-slate-900'}`}>
+                          {ev.title}
+                        </div>
                       </div>
                       {ev.subtitle && <div className="text-xs text-slate-500 mt-0.5">{ev.subtitle}</div>}
                     </div>
@@ -2397,6 +2497,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 const priorityBadge = ev.priority ? getPriorityBadge(ev.priority) : null;
                 const isOverdue = !ev.isCompleted && ev.date < todayStr;
                 const isRejected = !ev.isCompleted && (ev.applicationStatus === 'Rejected' || /^Rejected\s*-/i.test(ev.title || ''));
+                const isPendingCollection = isPendingCollectionEvent(ev);
 
                 return (
                   <div
@@ -2404,6 +2505,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition ${
                       isRejected
                         ? 'bg-rose-50/65 border-l-4 border-l-rose-500 hover:bg-rose-50/90'
+                        : isPendingCollection
+                        ? 'bg-gradient-to-r from-emerald-50/95 via-teal-50/60 to-white border-l-4 border-l-emerald-600 hover:from-emerald-100/70'
                         : isOverdue
                         ? 'bg-red-50/30 hover:bg-slate-50'
                         : 'hover:bg-slate-50'
@@ -2426,7 +2529,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           {ev.isCompleted ? (
                             <CheckSquare className="w-5 h-5 text-emerald-600" />
                           ) : (
-                            <Square className="w-5 h-5" />
+                            <Square className={`w-5 h-5 ${isPendingCollection ? 'text-emerald-600 hover:text-emerald-800' : ''}`} />
                           )}
                         </button>
                       ) : ev.rawBooking ? (
@@ -2450,7 +2553,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           {ev.isCompleted ? (
                             <CheckSquare className="w-5 h-5 text-amber-500" />
                           ) : (
-                            <Square className="w-5 h-5 text-slate-400 hover:text-amber-500" />
+                            <Square className={`w-5 h-5 ${isPendingCollection ? 'text-emerald-600 hover:text-emerald-800' : 'text-slate-400 hover:text-amber-500'}`} />
                           )}
                         </button>
                       ) : null}
@@ -2467,9 +2570,19 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
+                          {isPendingCollection && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-2xs">
+                              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                              <span>Ready for Collection</span>
+                            </span>
+                          )}
                           <span
                             className={`font-semibold text-sm ${
-                              ev.isCompleted ? 'line-through text-slate-400' : 'text-slate-900'
+                              ev.isCompleted
+                                ? 'line-through text-slate-400'
+                                : isPendingCollection
+                                ? 'text-emerald-950 font-extrabold'
+                                : 'text-slate-900'
                             }`}
                           >
                             {ev.title}
@@ -2602,9 +2715,19 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   <CalendarIcon className="w-4 h-4 text-sky-400" />
                 </div>
                 <div className="min-w-0">
-                  <h3 className="font-bold text-sm text-white truncate">
-                    Schedule for {selectedDate}
-                  </h3>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="font-bold text-sm text-white truncate">
+                      Schedule for {selectedDate}
+                    </h3>
+                    {selectedDayEvents.some(isPendingCollectionEvent) && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500 text-slate-950 text-[10px] font-extrabold uppercase tracking-wider shadow-xs">
+                        <span className="w-1.5 h-1.5 rounded-full bg-slate-950 animate-pulse" />
+                        <span>
+                          {selectedDayEvents.filter(isPendingCollectionEvent).length} Ready for Collection
+                        </span>
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[11px] text-slate-300">
                     {selectedDayEvents.length} scheduled item(s) on this date
                   </p>
@@ -2666,13 +2789,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               ) : (
                 selectedDayEvents.map((ev) => {
                   const isRejected = !ev.isCompleted && (ev.applicationStatus === 'Rejected' || /^Rejected\s*-/i.test(ev.title || ''));
+                  const isPendingCollection = isPendingCollectionEvent(ev);
                   return (
                   <div
                     key={ev.id}
-                    className={`p-3.5 border rounded-2xl flex flex-col gap-3 shadow-2xs transition ${
+                    className={`p-3.5 border rounded-2xl flex flex-col gap-3 transition ${
                       isRejected
-                        ? 'bg-rose-50/80 border-rose-300 border-l-4 border-l-rose-500'
-                        : 'bg-slate-50/90 border-slate-200/90 hover:border-slate-300'
+                        ? 'bg-rose-50/80 border-rose-300 border-l-4 border-l-rose-500 shadow-2xs'
+                        : isPendingCollection
+                        ? 'bg-gradient-to-br from-emerald-50 via-teal-50/70 to-white border-2 border-emerald-400 border-l-4 border-l-emerald-600 shadow-sm ring-2 ring-emerald-500/15'
+                        : 'bg-slate-50/90 border-slate-200/90 hover:border-slate-300 shadow-2xs'
                     }`}
                   >
                     {/* Top Section: Checkbox (or Upcoming Icon), Avatar, Title, Subtitle, Quick Status Controls */}
@@ -2697,7 +2823,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           {ev.isCompleted ? (
                             <CheckSquare className="w-4 h-4 text-emerald-600" />
                           ) : (
-                            <Square className="w-4 h-4 text-slate-400 hover:text-sky-600" />
+                            <Square
+                              className={`w-4 h-4 ${
+                                isPendingCollection
+                                  ? 'text-emerald-600 hover:text-emerald-800'
+                                  : 'text-slate-400 hover:text-sky-600'
+                              }`}
+                            />
                           )}
                         </button>
                       ) : ev.rawBooking ? (
@@ -2723,13 +2855,23 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                             e.stopPropagation();
                             if (ev.rawApp && onToggleApplicationDelivery) onToggleApplicationDelivery(ev.rawApp);
                           }}
-                          className="mt-0.5 shrink-0 cursor-pointer text-amber-500 hover:text-amber-600"
+                          className={`mt-0.5 shrink-0 cursor-pointer ${
+                            isPendingCollection
+                              ? 'text-emerald-600 hover:text-emerald-800'
+                              : 'text-amber-500 hover:text-amber-600'
+                          }`}
                           title={ev.isCompleted ? 'Returned' : 'Mark as Returned'}
                         >
                           {ev.isCompleted ? (
                             <CheckSquare className="w-4 h-4 text-amber-500" />
                           ) : (
-                            <Square className="w-4 h-4 text-slate-400 hover:text-amber-500" />
+                            <Square
+                              className={`w-4 h-4 ${
+                                isPendingCollection
+                                  ? 'text-emerald-600 hover:text-emerald-800'
+                                  : 'text-slate-400 hover:text-amber-500'
+                              }`}
+                            />
                           )}
                         </button>
                       ) : null}
@@ -2739,15 +2881,36 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           photoUrl={ev.clientPhotoUrl}
                           size="sm"
                           allowPreview={true}
-                          className="shrink-0 cursor-pointer shadow-xs"
+                          className={`shrink-0 cursor-pointer shadow-xs ${
+                            isPendingCollection ? 'ring-2 ring-emerald-500/40' : ''
+                          }`}
                         />
                       )}
                       <div className="min-w-0 flex-1">
-                        <div className={`font-bold text-xs sm:text-sm leading-snug ${ev.isCompleted ? 'line-through text-slate-400' : 'text-slate-900'}`}>
-                          {ev.title}
+                        <div
+                          className={`font-bold text-xs sm:text-sm leading-snug flex flex-wrap items-center gap-1.5 ${
+                            ev.isCompleted
+                              ? 'line-through text-slate-400'
+                              : isPendingCollection
+                              ? 'text-emerald-950 font-extrabold'
+                              : 'text-slate-900'
+                          }`}
+                        >
+                          {isPendingCollection && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-2xs shrink-0">
+                              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                              <Package className="w-3 h-3 text-white shrink-0" />
+                              <span>Ready for Collection</span>
+                            </span>
+                          )}
+                          <span>{ev.title}</span>
                         </div>
                         {ev.subtitle && (
-                          <div className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                          <div
+                            className={`text-[11px] mt-0.5 leading-relaxed ${
+                              isPendingCollection ? 'text-emerald-900 font-medium' : 'text-slate-500'
+                            }`}
+                          >
                             {ev.subtitle}
                           </div>
                         )}
@@ -2756,14 +2919,36 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                             Note: {ev.comment}
                           </div>
                         )}
-                        <div className="mt-2.5">
+                        <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
+                          {isPendingCollection && (ev.taskId || ev.rawApp) && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (ev.taskId) {
+                                  onToggleTask(ev.taskId);
+                                } else if (ev.rawApp && onToggleApplicationDelivery) {
+                                  onToggleApplicationDelivery(ev.rawApp);
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-700 shadow-xs transition flex items-center gap-1 cursor-pointer active:scale-95"
+                              title="Hand over passport and mark as Returned"
+                            >
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>Mark Collected</span>
+                            </button>
+                          )}
                           {renderQuickStatusControls(ev, 'compact')}
                         </div>
                       </div>
                     </div>
 
                     {/* Bottom Action Bar: Passport Copy + Status / Client / Hotel Actions (div:nth-of-type(2)) */}
-                    <div className="pt-2.5 border-t border-slate-200/80 flex items-center justify-between gap-2 flex-wrap">
+                    <div
+                      className={`pt-2.5 border-t flex items-center justify-between gap-2 flex-wrap ${
+                        isPendingCollection ? 'border-emerald-200/90' : 'border-slate-200/80'
+                      }`}
+                    >
                       {ev.passportNumber && (
                         <button
                           type="button"
@@ -2772,6 +2957,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 cursor-pointer active:scale-95 ${
                             copiedEventId === `modal-${ev.id}`
                               ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                              : isPendingCollection
+                              ? 'bg-white border-emerald-300 text-emerald-950 hover:bg-emerald-100/70 shadow-2xs'
                               : 'bg-white border-slate-200 text-slate-700 hover:bg-sky-50 hover:text-sky-700 hover:border-sky-200 shadow-2xs'
                           }`}
                         >
@@ -2782,7 +2969,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                             </>
                           ) : (
                             <>
-                              <Copy className="w-3.5 h-3.5 text-sky-600" />
+                              <Copy className={`w-3.5 h-3.5 ${isPendingCollection ? 'text-emerald-600' : 'text-sky-600'}`} />
                               <span className="font-mono">{ev.passportNumber}</span>
                             </>
                           )}

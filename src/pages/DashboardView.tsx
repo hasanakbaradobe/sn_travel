@@ -10,8 +10,9 @@ import {
   Plus,
   AlertCircle,
   Sparkles,
+  Package,
 } from 'lucide-react';
-import { DashboardMetrics, Task, Client, ApplicationStatus } from '../types';
+import { DashboardMetrics, Task, Client, ApplicationStatus, VisaApplication } from '../types';
 import { STATUS_CONFIG, getPriorityBadge } from '../utils/status';
 import { ClientAvatar } from '../components/ClientAvatar';
 import { getLocalDateString, formatMalaysiaTime, formatMalaysiaDateTime } from '../utils/date';
@@ -19,6 +20,7 @@ import { getLocalDateString, formatMalaysiaTime, formatMalaysiaDateTime } from '
 interface DashboardViewProps {
   metrics: DashboardMetrics | null;
   clients?: Client[];
+  applications?: VisaApplication[];
   loading: boolean;
   onOpenClient: (clientId: number) => void;
   onOpenNewClient: () => void;
@@ -34,6 +36,7 @@ interface DashboardViewProps {
 export const DashboardView: React.FC<DashboardViewProps> = ({
   metrics,
   clients = [],
+  applications = [],
   loading,
   onOpenClient,
   onOpenNewClient,
@@ -61,6 +64,36 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
     );
   }
+
+  // Merge metrics.apps_requiring_attention with live applications list so Pending Collection and other attention statuses are always reflected immediately
+  const attentionApps = (() => {
+    const attentionStatuses = new Set<ApplicationStatus>([
+      'Pending Collection',
+      'File Missing',
+      'Need to Prepare',
+      'Modify',
+      'Rejected',
+    ]);
+    const isAttentionApp = (a: { status: ApplicationStatus; delivery_date?: string | null }) =>
+      attentionStatuses.has(a.status) ||
+      (a.status === 'Online Review Completed' && (!a.delivery_date || !String(a.delivery_date).trim()));
+
+    if (Array.isArray(applications) && applications.length > 0) {
+      return applications
+        .filter((a) => isAttentionApp(a))
+        .map((a) => ({
+          id: a.id,
+          application_id: a.application_id,
+          status: a.status,
+          delivery_date: a.delivery_date,
+          client_name: a.client_name || 'Client',
+          passport_number: a.passport_number || '',
+          visa_type_name: a.visa_type_name || '',
+        }));
+    }
+
+    return metrics.apps_requiring_attention || [];
+  })();
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
@@ -232,10 +265,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
                 <div>
                   <h2 className="font-bold text-sm text-slate-900">
-                    Applications Requiring Attention ({metrics.apps_requiring_attention.length})
+                    Applications Requiring Attention ({attentionApps.length})
                   </h2>
                   <p className="text-[11px] text-slate-500">
-                    Missing Delivery Date / File Missing / Need to Prepare / Modify
+                    Pending Collection / Missing Delivery Date / File Missing / Need to Prepare / Modify
                   </p>
                 </div>
               </div>
@@ -248,24 +281,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             <div className="divide-y divide-slate-100">
-              {metrics.apps_requiring_attention.length === 0 ? (
+              {attentionApps.length === 0 ? (
                 <div className="p-10 text-center text-slate-400 text-sm">
                   <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2 opacity-80" />
                   <p className="font-semibold text-slate-700">All applications on track</p>
                   <p className="text-xs text-slate-400 mt-0.5">No applications currently require urgent attention.</p>
                 </div>
               ) : (
-                metrics.apps_requiring_attention.map((app) => {
+                attentionApps.map((app) => {
                   const statusConf = STATUS_CONFIG[app.status];
                   const isMissingDeliveryDate =
                     app.status === 'Online Review Completed' &&
                     (!app.delivery_date || !String(app.delivery_date).trim());
+                  const isPendingCollection = app.status === 'Pending Collection';
 
                   return (
                     <div
                       key={app.id}
                       className={`p-4 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                        isMissingDeliveryDate
+                        isPendingCollection
+                          ? 'bg-emerald-50/45 hover:bg-emerald-50/80 border-l-4 border-l-emerald-500'
+                          : isMissingDeliveryDate
                           ? 'bg-amber-50/40 hover:bg-amber-50/80'
                           : 'hover:bg-slate-50/80'
                       }`}
@@ -282,6 +318,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           >
                             {app.client_name}
                           </span>
+                          {isPendingCollection && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[11px] font-bold shadow-2xs">
+                              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse shrink-0" />
+                              <Package className="w-3 h-3 shrink-0" />
+                              <span>Ready for Collection</span>
+                            </span>
+                          )}
                           {isMissingDeliveryDate && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-bold">
                               <AlertTriangle className="w-3 h-3 text-amber-600 animate-pulse shrink-0" />
@@ -293,6 +336,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <span>Passport: <strong className="font-mono text-slate-700">{app.passport_number}</strong></span>
                           <span>•</span>
                           <span className="text-slate-600 font-medium">{app.visa_type_name}</span>
+                          {isPendingCollection && app.delivery_date && (
+                            <>
+                              <span>•</span>
+                              <span className="text-emerald-700 font-semibold font-mono">
+                                Collection: {String(app.delivery_date).slice(0, 10)}
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
 
@@ -307,7 +358,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <button
                           onClick={() => onOpenStatusModal(app.id)}
                           className={`px-3 py-1.5 text-xs font-bold rounded-xl transition-all shadow-2xs cursor-pointer active:scale-95 flex items-center gap-1.5 ${
-                            isMissingDeliveryDate
+                            isPendingCollection
+                              ? 'bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-700'
+                              : isMissingDeliveryDate
                               ? 'bg-amber-600 hover:bg-amber-700 text-white border border-amber-700'
                               : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 hover:text-slate-900'
                           }`}
@@ -367,22 +420,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     });
                   }
                 }
-                const extractSerial = (c: Client): number => {
-                  const raw = String(c.client_id || '').trim();
-                  if (/^\d+$/.test(raw)) return parseInt(raw, 10);
-                  const m = raw.match(/\d+/g);
-                  if (m && m.length > 0) {
-                    const n = parseInt(m[m.length - 1], 10);
-                    if (!isNaN(n)) return n;
-                  }
-                  return Number(c.id) || 0;
+                const getCreatedTimestamp = (c: Client): number => {
+                  if (!c.created_at) return 0;
+                  const raw = String(c.created_at).trim();
+                  const normalized = raw.includes(' ') && !raw.includes('T') ? raw.replace(' ', 'T') : raw;
+                  const t = new Date(normalized).getTime();
+                  return isNaN(t) ? 0 : t;
                 };
                 const sortedRecent = Array.from(mergedMap.values())
                   .sort(
                     (a, b) =>
-                      extractSerial(b) - extractSerial(a) ||
-                      Number(b.id) - Number(a.id) ||
-                      new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+                      getCreatedTimestamp(b) - getCreatedTimestamp(a) ||
+                      Number(b.id) - Number(a.id)
                   )
                   .slice(0, 6);
 

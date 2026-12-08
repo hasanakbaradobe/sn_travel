@@ -986,6 +986,7 @@ export default function App() {
                 a.status === 'Need to Prepare' ||
                 a.status === 'Modify' ||
                 a.status === 'Rejected' ||
+                a.status === 'Pending Collection' ||
                 (a.status === 'Online Review Completed' && (!a.delivery_date || !String(a.delivery_date).trim()))
             ).length ||
             metrics?.apps_requiring_attention?.length ||
@@ -1029,6 +1030,7 @@ export default function App() {
               <DashboardView
                 metrics={metrics}
                 clients={clients}
+                applications={applications}
                 loading={loading}
                 onOpenClient={handleOpenClient}
                 onOpenNewClient={() => setCreateClientModalOpen(true)}

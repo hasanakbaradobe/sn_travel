@@ -5843,7 +5843,7 @@ export const dbService = {
     const vtById = new Map<number, VisaType>();
     for (const vt of store.visa_types) vtById.set(vt.id, vt);
 
-    const attentionSet = new Set(['File Missing', 'Need to Prepare', 'Modify', 'Rejected']);
+    const attentionSet = new Set(['File Missing', 'Need to Prepare', 'Modify', 'Rejected', 'Pending Collection']);
     const appsRequiringAttention: any[] = [];
     const latestAppByClient = new Map<number, VisaApplication>();
 
@@ -5881,23 +5881,19 @@ export const dbService = {
       else upcomingTasks++;
     }
 
-    const extractSerial = (c: Client): number => {
-      const raw = String(c.client_id || '').trim();
-      if (/^\d+$/.test(raw)) return parseInt(raw, 10);
-      const m = raw.match(/\d+/g);
-      if (m && m.length > 0) {
-        const n = parseInt(m[m.length - 1], 10);
-        if (!isNaN(n)) return n;
-      }
-      return Number(c.id) || 0;
+    const getCreatedTimestamp = (c: Client): number => {
+      if (!c.created_at) return 0;
+      const raw = String(c.created_at).trim();
+      const normalized = raw.includes(' ') && !raw.includes('T') ? raw.replace(' ', 'T') : raw;
+      const t = new Date(normalized).getTime();
+      return isNaN(t) ? 0 : t;
     };
 
     const recentClients = [...store.clients]
       .sort(
         (a, b) =>
-          extractSerial(b) - extractSerial(a) ||
-          Number(b.id) - Number(a.id) ||
-          new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+          getCreatedTimestamp(b) - getCreatedTimestamp(a) ||
+          Number(b.id) - Number(a.id)
       )
       .slice(0, 6)
       .map(c => ({
