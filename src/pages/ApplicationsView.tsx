@@ -151,7 +151,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
     if (isEditing && visaTypes.length > 0) {
       return (
         <div
-          className="inline-flex items-center gap-1.5"
+          className="inline-flex items-center gap-1 max-w-full"
           onClick={(e) => e.stopPropagation()}
         >
           <select
@@ -166,7 +166,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
               }
             }}
             aria-label="Change Visa Category"
-            className="px-2.5 py-1 bg-white border-2 border-sky-500 rounded-lg text-xs font-semibold text-slate-900 shadow-xs focus:outline-none focus:ring-2 focus:ring-sky-500/20 cursor-pointer"
+            className="w-full max-w-[180px] lg:max-w-[210px] px-2 py-1 bg-white border-2 border-sky-500 rounded-lg text-xs font-semibold text-slate-900 shadow-xs focus:outline-none focus:ring-2 focus:ring-sky-500/20 cursor-pointer"
           >
             {visaTypes.map((vt) => (
               <option key={vt.id} value={String(vt.id)}>
@@ -182,7 +182,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
               setEditingVisaTypeAppId(null);
             }}
             title="Cancel"
-            className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+            className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer shrink-0"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -201,11 +201,11 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
         title="Click to edit / change Visa Category"
         className={`group/vt inline-flex items-center gap-1.5 rounded-lg border transition text-left cursor-pointer ${
           isCompact
-            ? 'px-2 py-0.5 mt-0.5 text-xs font-semibold bg-white hover:bg-sky-50 border-slate-200 hover:border-sky-300 text-slate-800 hover:text-sky-900'
-            : 'px-2.5 py-1 text-xs font-semibold bg-slate-50/80 hover:bg-sky-50 border-transparent hover:border-sky-200 text-slate-800 hover:text-sky-900'
+            ? 'px-2 py-0.5 mt-0.5 text-xs font-semibold bg-white hover:bg-sky-50 border-slate-200 hover:border-sky-300 text-slate-800 hover:text-sky-900 max-w-full'
+            : 'px-2 py-1 text-xs font-semibold bg-slate-50/80 hover:bg-sky-50 border-transparent hover:border-sky-200 text-slate-800 hover:text-sky-900 max-w-[175px] lg:max-w-[210px]'
         }`}
       >
-        <span className="truncate">{effectiveVtName}</span>
+        <span className=" leading-snug whitespace-normal break-words">{effectiveVtName}</span>
         {isSaving ? (
           <Loader2 className="w-3 h-3 text-sky-600 animate-spin shrink-0" />
         ) : isJustSaved ? (
@@ -246,24 +246,17 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
     if (matchedTags.length === 0) return null;
 
     return (
-      <div className="mt-1.5 flex flex-col items-start gap-1">
+      <div className="mt-1 flex flex-wrap items-center gap-1">
         {matchedTags.map((tag) => {
           const theme = getRequirementTagTheme(tag.color_theme);
           return (
             <div
               key={tag.id}
               title={tag.description || `${tag.tag_label} (Custom Requirement Reminder)`}
-              className={`inline-flex flex-col items-start px-2 py-1 rounded-lg border shadow-2xs max-w-[235px] ${theme.badgeBg} ${theme.badgeBorder}`}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border shadow-2xs max-w-[185px] lg:max-w-[210px] ${theme.badgeBg} ${theme.badgeBorder} ${theme.badgeText}`}
             >
-              <div className={`inline-flex items-center gap-1 text-[11px] font-extrabold leading-tight ${theme.badgeText}`}>
-                <BellRing className={`w-3 h-3 shrink-0 ${theme.iconColor}`} />
-                <span className="truncate">{tag.tag_label}</span>
-              </div>
-              {tag.description && (
-                <span className={`text-[10px] font-medium leading-snug mt-0.5 line-clamp-1 opacity-90 ${theme.badgeText}`}>
-                  {tag.description}
-                </span>
-              )}
+              <BellRing className={`w-3 h-3 shrink-0 ${theme.iconColor}`} />
+              <span className="text-[11px] font-extrabold leading-tight truncate">{tag.tag_label}</span>
             </div>
           );
         })}
@@ -1119,11 +1112,11 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
         </div>
 
         {/* Desktop Table View (>= 768px) */}
-        <div className="hidden md:block overflow-x-auto">
-          <table className="w-full text-left text-xs">
+        <div className="hidden md:block">
+          <table className="w-full table-auto text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase tracking-wider">
               <tr>
-                <th className="py-3 px-3.5 w-10 text-center">
+                <th className="py-3 px-2.5 w-9 text-center">
                   <input
                     type="checkbox"
                     checked={isAllSelected}
@@ -1132,12 +1125,12 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                     title="Select / Deselect all on current page"
                   />
                 </th>
-                <th className="py-3 px-4">Client Name</th>
-                <th className="py-3 px-4 whitespace-nowrap">Passport Number</th>
-                <th className="py-3 px-4">Visa Category</th>
-                <th className="py-3 px-4 whitespace-nowrap">Current Status</th>
-                <th className="py-3 px-4 whitespace-nowrap">Delivery Date</th>
-                <th className="py-3 px-4 text-right">Actions</th>
+                <th className="py-3 px-2.5 lg:px-3">Client Name</th>
+                <th className="py-3 px-2.5 lg:px-3 whitespace-nowrap">Passport Number</th>
+                <th className="py-3 px-2.5 lg:px-3">Visa Category</th>
+                <th className="py-3 px-2.5 lg:px-3 whitespace-nowrap">Current Status</th>
+                <th className="py-3 px-2.5 lg:px-3 whitespace-nowrap">Delivery Date</th>
+                <th className="py-3 px-2.5 lg:px-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -1170,7 +1163,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                       }`}
                     >
                       {/* Selection Checkbox */}
-                      <td className="py-3.5 px-3.5 text-center">
+                      <td className="py-3 px-2.5 text-center">
                         <input
                           type="checkbox"
                           checked={isSelected}
@@ -1180,8 +1173,8 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                       </td>
 
                       {/* Client Photo, Name & Passport */}
-                      <td className="py-3.5 px-4 font-semibold text-slate-900">
-                        <div className="flex items-center gap-3">
+                      <td className="py-3 px-2.5 lg:px-3 font-semibold text-slate-900">
+                        <div className="flex items-center gap-2.5">
                           <ClientAvatar
                             name={app.client_name || 'Client'}
                             photoUrl={app.client_photo_url}
@@ -1199,7 +1192,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                               {(() => {
                                 const words = (app.client_name || 'Client').trim().split(/\s+/);
                                 if (words.length <= 2) {
-                                  return <span className="block truncate max-w-[180px]">{words.join(' ')}</span>;
+                                  return <span className="block truncate max-w-[145px] lg:max-w-[175px]">{words.join(' ')}</span>;
                                 }
                                 const line1 = words.slice(0, 2).join(' ');
                                 const line2 =
@@ -1208,20 +1201,20 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                                     : words.slice(2, 4).join(' ');
                                 return (
                                   <>
-                                    <span className="block truncate max-w-[180px]">{line1}</span>
-                                    <span className="block text-xs text-slate-700 group-hover:text-sky-800 truncate max-w-[180px]">
+                                    <span className="block truncate max-w-[145px] lg:max-w-[175px]">{line1}</span>
+                                    <span className="block text-xs text-slate-700 group-hover:text-sky-800 truncate max-w-[145px] lg:max-w-[175px]">
                                       {line2}
                                     </span>
                                   </>
                                 );
                               })()}
                             </button>
-                            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5 flex-wrap">
+                            <div className="flex items-center gap-1 text-[11px] text-slate-500 mt-0.5 flex-wrap">
                               <span className="font-mono text-slate-400">{app.client_code}</span>
                               {app.country && (
                                 <>
                                   <span>•</span>
-                                  <span className="text-slate-600 font-medium">{app.country}</span>
+                                  <span className="text-slate-600 font-medium truncate max-w-[110px]">{app.country}</span>
                                 </>
                               )}
                             </div>
@@ -1230,8 +1223,8 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                       </td>
 
                       {/* Passport */}
-                      <td className="py-3.5 px-4 font-mono font-medium text-slate-700 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
+                      <td className="py-3 px-2.5 lg:px-3 font-mono font-medium text-slate-700 whitespace-nowrap">
+                        <div className="flex items-center gap-1">
                           <span>{app.passport_number}</span>
                           {app.passport_number && (
                             <button
@@ -1255,14 +1248,14 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                       </td>
 
                       {/* Visa Type + Custom Reminder Tags */}
-                      <td className="py-3.5 px-4 font-medium text-slate-800 align-middle">
+                      <td className="py-3 px-2.5 lg:px-3 font-medium text-slate-800 align-middle">
                         {renderVisaCategoryControl(app, false)}
                         {renderDesktopReminderTags(app)}
                       </td>
 
                       {/* Status */}
-                      <td className="py-3.5 px-4 whitespace-nowrap align-middle">
-                        <div className="inline-flex items-center gap-1.5">
+                      <td className="py-3 px-2.5 lg:px-3 whitespace-nowrap align-middle">
+                        <div className="inline-flex items-center gap-1.5 flex-wrap">
                           <span
                             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold ${statusConf.bgClass} ${statusConf.textClass} ${statusConf.borderClass}`}
                           >
@@ -1311,20 +1304,20 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                               <div
                                 onClick={() => onOpenStatusModal(app.id)}
                                 title="Click to update flight departure & arrival schedule"
-                                className="mt-2 rounded-xl bg-gradient-to-br from-sky-50/95 via-white to-sky-50/90 hover:from-sky-100/80 hover:to-sky-50 border border-sky-300 border-l-4 border-l-sky-600 px-2.5 py-2 min-w-[225px] max-w-[275px] whitespace-normal leading-snug cursor-pointer transition-all shadow-xs hover:shadow-md space-y-1.5"
+                                className="mt-1.5 rounded-xl bg-gradient-to-br from-sky-50/95 via-white to-sky-50/90 hover:from-sky-100/80 hover:to-sky-50 border border-sky-300 border-l-4 border-l-sky-600 px-2 py-1.5 max-w-[215px] whitespace-normal leading-snug cursor-pointer transition-all shadow-xs hover:shadow-md space-y-1"
                               >
                                 {(flight.departureDate || flight.departureTime) && (
-                                  <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center justify-between gap-1.5">
                                     <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800 text-white text-[10px] font-extrabold tracking-wider uppercase shrink-0">
                                       <Plane className="w-2.5 h-2.5 text-sky-300 shrink-0" />
                                       <span>DEP</span>
                                     </span>
-                                    <div className="flex items-center gap-1.5 justify-end">
-                                      <span className="font-bold text-xs text-slate-800 whitespace-nowrap">
+                                    <div className="flex items-center gap-1 justify-end">
+                                      <span className="font-bold text-[11px] text-slate-800 whitespace-nowrap">
                                         {formatFlightDate(flight.departureDate)}
                                       </span>
                                       {flight.departureTime && (
-                                        <span className="font-mono font-extrabold text-[11px] px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-900 border border-slate-300 whitespace-nowrap">
+                                        <span className="font-mono font-extrabold text-[10px] px-1 py-0.5 rounded bg-slate-100 text-slate-900 border border-slate-300 whitespace-nowrap">
                                           {formatFlightTime24(flight.departureTime)}
                                         </span>
                                       )}
@@ -1332,17 +1325,17 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                                   </div>
                                 )}
                                 {(flight.arrivalDate || flight.arrivalTime) && (
-                                  <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center justify-between gap-1.5">
                                     <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-600 text-white text-[10px] font-extrabold tracking-wider uppercase shrink-0 shadow-2xs">
                                       <Plane className="w-2.5 h-2.5 text-white rotate-45 shrink-0" />
                                       <span>ARR</span>
                                     </span>
-                                    <div className="flex items-center gap-1.5 justify-end">
-                                      <span className="font-extrabold text-xs text-sky-950 whitespace-nowrap">
+                                    <div className="flex items-center gap-1 justify-end">
+                                      <span className="font-extrabold text-[11px] text-sky-950 whitespace-nowrap">
                                         {formatFlightDate(flight.arrivalDate)}
                                       </span>
                                       {flight.arrivalTime && (
-                                        <span className="font-mono font-extrabold text-[11px] px-1.5 py-0.5 rounded-md bg-sky-100 text-sky-950 border border-sky-300 whitespace-nowrap">
+                                        <span className="font-mono font-extrabold text-[10px] px-1 py-0.5 rounded bg-sky-100 text-sky-950 border border-sky-300 whitespace-nowrap">
                                           {formatFlightTime24(flight.arrivalTime)}
                                         </span>
                                       )}
@@ -1366,7 +1359,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                               <div
                                 onClick={() => onOpenStatusModal(app.id)}
                                 title={`Missing file note: ${cleanMissingNote}`}
-                                className="mt-1.5 text-[11px] font-medium text-rose-800 bg-rose-50/90 hover:bg-rose-100/80 border border-rose-200/80 rounded-lg px-2.5 py-1 max-w-[240px] whitespace-normal leading-snug break-words cursor-pointer transition"
+                                className="mt-1.5 text-[11px] font-medium text-rose-800 bg-rose-50/90 hover:bg-rose-100/80 border border-rose-200/80 rounded-lg px-2 py-1 max-w-[205px] whitespace-normal leading-snug break-words cursor-pointer transition"
                               >
                                 {cleanMissingNote}
                               </div>
@@ -1375,9 +1368,9 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                       </td>
 
                       {/* Delivery Date */}
-                      <td className="py-3.5 px-4 whitespace-nowrap">
+                      <td className="py-3 px-2.5 lg:px-3 whitespace-nowrap">
                         {app.delivery_date && app.status !== 'Upcoming' ? (
-                          <div className="inline-flex items-center gap-1.5 text-emerald-800 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                          <div className="inline-flex items-center gap-1 text-emerald-800 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                             <Calendar className="w-3.5 h-3.5 text-emerald-600" />
                             <span>{String(app.delivery_date).slice(0, 10)}</span>
                           </div>
@@ -1386,10 +1379,10 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                             type="button"
                             onClick={() => onOpenStatusModal(app.id)}
                             title="Warning: Delivery date is missing for Online Review Completed. Click to set delivery date."
-                            className="inline-flex items-center gap-1.5 text-amber-900 font-bold bg-amber-50 hover:bg-amber-100 px-2.5 py-1 rounded-lg border border-amber-300 shadow-2xs transition cursor-pointer active:scale-95"
+                            className="inline-flex items-center gap-1 text-amber-900 font-bold bg-amber-50 hover:bg-amber-100 px-2 py-1 rounded-lg border border-amber-300 shadow-2xs transition cursor-pointer active:scale-95"
                           >
                             <AlertTriangle className="w-3.5 h-3.5 text-amber-600 animate-pulse shrink-0" />
-                            <span>Not Set • Set Date</span>
+                            <span>Set Date</span>
                           </button>
                         ) : (
                           <span className="text-slate-400">—</span>
@@ -1397,12 +1390,12 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                       </td>
 
                       {/* Actions */}
-                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-2">
+                      <td className="py-3 px-2.5 lg:px-3 text-right whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-1">
                           <button
                             type="button"
                             onClick={() => onOpenStatusModal(app.id)}
-                            className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-lg text-xs font-semibold shadow-2xs transition"
+                            className="px-2 py-1 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-lg text-xs font-semibold shadow-2xs transition"
                           >
                             Update Status
                           </button>
@@ -1412,7 +1405,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                             className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
                             title="Delete Application"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
@@ -1420,7 +1413,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                             className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg"
                             title="View Client Profile"
                           >
-                            <ChevronRight className="w-4 h-4" />
+                            <ChevronRight className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </td>
