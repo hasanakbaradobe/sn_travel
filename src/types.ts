@@ -123,6 +123,21 @@ export interface VisaType {
   created_at?: string;
 }
 
+export type RequirementTagColor = 'amber' | 'rose' | 'sky' | 'violet' | 'emerald';
+
+export interface VisaRequirementTag {
+  id: number;
+  tag_label: string;
+  description?: string | null;
+  countries: string[]; // Empty array [] means "All Countries"
+  visa_type_ids: number[]; // Empty array [] (when visa_keywords is also empty) means "All Visa Categories"
+  visa_keywords?: string[]; // Optional keywords (e.g. ["S1", "S2"]) matched against visa_type_name
+  color_theme: RequirementTagColor;
+  is_active: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface VisaApplication {
   id: number;
   application_id: string; // e.g. APP-000001

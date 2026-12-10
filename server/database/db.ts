@@ -575,6 +575,19 @@ interface VisaType {
   created_at: string;
 }
 
+interface VisaRequirementTag {
+  id: number;
+  tag_label: string;
+  description?: string | null;
+  countries: string[];
+  visa_type_ids: number[];
+  visa_keywords?: string[];
+  color_theme: 'amber' | 'rose' | 'sky' | 'violet' | 'emerald';
+  is_active: number;
+  created_at: string;
+  updated_at: string;
+}
+
 interface VisaApplication {
   id: number;
   application_id: string;
@@ -803,6 +816,7 @@ interface StoreData {
   client_custom_fields: CustomField[];
   client_custom_field_values: CustomFieldValue[];
   visa_types: VisaType[];
+  visa_requirement_tags: VisaRequirementTag[];
   visa_applications: VisaApplication[];
   application_status_history: ApplicationStatusHistory[];
   tasks: Task[];
@@ -881,6 +895,7 @@ function getInitialData(): StoreData {
       { id: 18, name: 'Singapore', code: 'SG', is_active: 1, display_order: 18, created_at: now },
       { id: 19, name: 'Iran', code: 'IR', is_active: 1, display_order: 19, created_at: now },
       { id: 20, name: 'Philippines', code: 'PH', is_active: 1, display_order: 20, created_at: now },
+      { id: 21, name: 'Yemen', code: 'YE', is_active: 1, display_order: 21, created_at: now },
     ],
     visa_types: [
       { id: 1, name: 'L - Tourist Visa', description: 'For leisure travel, sightseeing, and personal visits to China', is_active: 1, display_order: 1, created_at: now },
@@ -888,8 +903,23 @@ function getInitialData(): StoreData {
       { id: 3, name: 'X1/X2 - Student Visa', description: 'Study at accredited Chinese universities (JW202/JW201 form)', is_active: 1, display_order: 3, created_at: now },
       { id: 4, name: 'Z - Work Visa', description: 'Work permit holder employment and commercial engagement in China', is_active: 1, display_order: 4, created_at: now },
       { id: 5, name: 'Q1/Q2 - Family Reunion Visa', description: 'For family members of Chinese citizens or permanent residents', is_active: 1, display_order: 5, created_at: now },
-      { id: 6, name: 'F - Non-commercial Exchange Visa', description: 'Academic conferences, lectures, and cultural exchanges', is_active: 1, display_order: 6, created_at: now },
-      { id: 7, name: 'Other Special Category', description: 'Diplomatic, transit, crew, or specialized permits', is_active: 1, display_order: 7, created_at: now },
+      { id: 6, name: 'S1/S2 - Private & Family Visit Visa', description: 'For relatives of foreigners working or studying in China, or private affairs', is_active: 1, display_order: 6, created_at: now },
+      { id: 7, name: 'F - Non-commercial Exchange Visa', description: 'Academic conferences, lectures, and cultural exchanges', is_active: 1, display_order: 7, created_at: now },
+      { id: 8, name: 'Other Special Category', description: 'Diplomatic, transit, crew, or specialized permits', is_active: 1, display_order: 8, created_at: now },
+    ],
+    visa_requirement_tags: [
+      {
+        id: 1,
+        tag_label: 'Flight Ticket Required',
+        description: 'Extra file required: Confirmed flight ticket for Yemen nationals applying for S1 or S2 visa.',
+        countries: ['Yemen'],
+        visa_type_ids: [],
+        visa_keywords: ['S1', 'S2'],
+        color_theme: 'amber',
+        is_active: 1,
+        created_at: now,
+        updated_at: now,
+      },
     ],
     client_custom_fields: [
       { id: 1, field_name: 'employer', field_label: 'Employer / Company Name', field_type: 'text', field_options: null, is_required: 0, is_active: 1, display_order: 1, created_at: now },
@@ -1072,11 +1102,12 @@ function getInitialData(): StoreData {
     invoice_items: [],
     nextIds: {
       users: 4,
-      countries: 21,
+      countries: 22,
       clients: 1,
       client_custom_fields: 7,
       client_custom_field_values: 1,
-      visa_types: 8,
+      visa_types: 9,
+      visa_requirement_tags: 2,
       visa_applications: 1,
       application_status_history: 1,
       tasks: 1,
@@ -1203,6 +1234,53 @@ function loadStore(): StoreData {
           setting_value: '1',
           updated_at: new Date().toISOString(),
         });
+        needsSave = true;
+      }
+      if (!Array.isArray(parsed.visa_requirement_tags)) {
+        const settingRow = (parsed.settings || []).find((s: any) => s.setting_key === 'visa_requirement_tags_json');
+        if (settingRow && settingRow.setting_value) {
+          try {
+            const decoded = JSON.parse(settingRow.setting_value);
+            if (Array.isArray(decoded)) {
+              parsed.visa_requirement_tags = decoded;
+            }
+          } catch {}
+        }
+        if (!Array.isArray(parsed.visa_requirement_tags)) {
+          parsed.visa_requirement_tags = getInitialData().visa_requirement_tags;
+        }
+        parsed.nextIds = parsed.nextIds || {};
+        parsed.nextIds.visa_requirement_tags =
+          Math.max(...parsed.visa_requirement_tags.map((r: any) => Number(r.id) || 0), 0) + 1;
+        needsSave = true;
+      }
+      // Ensure Yemen is present in countries list and S1/S2 visa category is present if not yet seeded
+      if (Array.isArray(parsed.countries) && !parsed.countries.some((c: any) => String(c.name || '').toLowerCase() === 'yemen')) {
+        const nextCountryId = Math.max(...parsed.countries.map((c: any) => Number(c.id) || 0), 0) + 1;
+        parsed.countries.push({
+          id: nextCountryId,
+          name: 'Yemen',
+          code: 'YE',
+          is_active: 1,
+          display_order: parsed.countries.length + 1,
+          created_at: new Date().toISOString(),
+        });
+        parsed.nextIds = parsed.nextIds || {};
+        parsed.nextIds.countries = nextCountryId + 1;
+        needsSave = true;
+      }
+      if (Array.isArray(parsed.visa_types) && !parsed.visa_types.some((v: any) => /\bS1\b|\bS2\b/i.test(String(v.name || '')))) {
+        const nextVtId = Math.max(...parsed.visa_types.map((v: any) => Number(v.id) || 0), 0) + 1;
+        parsed.visa_types.push({
+          id: nextVtId,
+          name: 'S1/S2 - Private & Family Visit Visa',
+          description: 'For relatives of foreigners working or studying in China, or private affairs',
+          is_active: 1,
+          display_order: parsed.visa_types.length + 1,
+          created_at: new Date().toISOString(),
+        });
+        parsed.nextIds = parsed.nextIds || {};
+        parsed.nextIds.visa_types = nextVtId + 1;
         needsSave = true;
       }
       if (needsSave) {
@@ -1590,6 +1668,7 @@ function recalculateNextIds(): void {
     client_custom_fields: Math.max(...store.client_custom_fields.map(x => x.id), 0) + 1,
     client_custom_field_values: Math.max(...store.client_custom_field_values.map(x => x.id || 0), 0) + 1,
     visa_types: Math.max(...store.visa_types.map(x => x.id), 0) + 1,
+    visa_requirement_tags: Math.max(...(store.visa_requirement_tags || []).map(x => x.id), 0) + 1,
     visa_applications: Math.max(...store.visa_applications.map(x => x.id), 0) + 1,
     application_status_history: Math.max(...store.application_status_history.map(x => x.id || 0), 0) + 1,
     tasks: Math.max(...store.tasks.map(x => x.id), 0) + 1,
@@ -1680,7 +1759,20 @@ function applyCoreRowsToStore(rows: {
       due_date: item.due_date ? String(item.due_date).slice(0, 10) : new Date().toISOString().slice(0, 10),
     }));
   }
-  if (Array.isArray(s)) store.settings = s;
+  if (Array.isArray(s)) {
+    store.settings = s;
+    const tagRow = s.find((row: any) => row.setting_key === 'visa_requirement_tags_json');
+    if (tagRow && tagRow.setting_value) {
+      try {
+        const parsedTags = JSON.parse(String(tagRow.setting_value));
+        if (Array.isArray(parsedTags)) {
+          store.visa_requirement_tags = parsedTags;
+        }
+      } catch {}
+    } else if (!Array.isArray(store.visa_requirement_tags) || store.visa_requirement_tags.length === 0) {
+      store.visa_requirement_tags = getInitialData().visa_requirement_tags;
+    }
+  }
 }
 
 function applySecondaryRowsToStore(rows: {
@@ -4389,6 +4481,163 @@ export const dbService = {
     });
 
     this.logActivity(userId, 'DELETE_COUNTRY', 'SETTINGS', id, `Deleted country "${c.name}"`);
+    return true;
+  },
+
+  // --------------------------------------------------------------------------
+  // Custom Reminder Tags (Visa / Nationality Requirement Rules)
+  // --------------------------------------------------------------------------
+  getRequirementTags(activeOnly = false): VisaRequirementTag[] {
+    if (!Array.isArray(store.visa_requirement_tags)) {
+      store.visa_requirement_tags = getInitialData().visa_requirement_tags;
+    }
+    let list = [...store.visa_requirement_tags];
+    if (activeOnly) {
+      list = list.filter(t => Number(t.is_active) === 1);
+    }
+    return list.sort((a, b) => Number(a.id) - Number(b.id));
+  },
+
+  persistRequirementTagsToSettings() {
+    const serialized = JSON.stringify(store.visa_requirement_tags || []);
+    const now = new Date().toISOString();
+    if (!Array.isArray(store.settings)) store.settings = [];
+    const existing = store.settings.find(s => s.setting_key === 'visa_requirement_tags_json');
+    if (existing) {
+      existing.setting_value = serialized;
+      existing.updated_at = now;
+    } else {
+      store.settings.push({
+        id: nextEntityId('settings', store.settings),
+        setting_key: 'visa_requirement_tags_json',
+        setting_value: serialized,
+        updated_at: now,
+      });
+    }
+    saveStore(store, true);
+
+    runMySQLWrite(async (activePool) => {
+      await activePool.query(
+        `INSERT INTO settings (setting_key, setting_value, updated_at)
+         VALUES (?, ?, NOW())
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()`,
+        ['visa_requirement_tags_json', serialized]
+      );
+    });
+  },
+
+  async createRequirementTag(
+    data: {
+      tag_label: string;
+      description?: string | null;
+      countries?: string[];
+      visa_type_ids?: number[];
+      visa_keywords?: string[];
+      color_theme?: 'amber' | 'rose' | 'sky' | 'violet' | 'emerald';
+      is_active?: number;
+    },
+    userId = 1
+  ): Promise<VisaRequirementTag> {
+    if (!Array.isArray(store.visa_requirement_tags)) {
+      store.visa_requirement_tags = [];
+    }
+    const id = nextEntityId('visa_requirement_tags', store.visa_requirement_tags);
+    const now = new Date().toISOString();
+    const validColor = ['amber', 'rose', 'sky', 'violet', 'emerald'].includes(String(data.color_theme))
+      ? (data.color_theme as VisaRequirementTag['color_theme'])
+      : 'amber';
+
+    const tag: VisaRequirementTag = {
+      id,
+      tag_label: String(data.tag_label || '').trim(),
+      description: data.description ? String(data.description).trim() : null,
+      countries: Array.isArray(data.countries)
+        ? Array.from(new Set(data.countries.map(c => String(c || '').trim()).filter(Boolean)))
+        : [],
+      visa_type_ids: Array.isArray(data.visa_type_ids)
+        ? Array.from(new Set(data.visa_type_ids.map(n => Number(n)).filter(n => Number.isInteger(n) && n > 0)))
+        : [],
+      visa_keywords: Array.isArray(data.visa_keywords)
+        ? Array.from(new Set(data.visa_keywords.map(k => String(k || '').trim()).filter(Boolean)))
+        : [],
+      color_theme: validColor,
+      is_active: data.is_active !== undefined ? (Number(data.is_active) ? 1 : 0) : 1,
+      created_at: now,
+      updated_at: now,
+    };
+
+    store.visa_requirement_tags.push(tag);
+    this.persistRequirementTagsToSettings();
+    this.logActivity(
+      userId,
+      'CREATE_REQUIREMENT_TAG',
+      'SETTINGS',
+      tag.id,
+      `Created custom reminder tag "${tag.tag_label}"`
+    );
+    return tag;
+  },
+
+  async updateRequirementTag(
+    id: number,
+    data: Partial<{
+      tag_label: string;
+      description: string | null;
+      countries: string[];
+      visa_type_ids: number[];
+      visa_keywords: string[];
+      color_theme: 'amber' | 'rose' | 'sky' | 'violet' | 'emerald';
+      is_active: number;
+    }>,
+    userId = 1
+  ): Promise<VisaRequirementTag | null> {
+    if (!Array.isArray(store.visa_requirement_tags)) return null;
+    const tag = store.visa_requirement_tags.find(t => Number(t.id) === Number(id));
+    if (!tag) return null;
+
+    if (data.tag_label !== undefined) tag.tag_label = String(data.tag_label || '').trim();
+    if (data.description !== undefined) tag.description = data.description ? String(data.description).trim() : null;
+    if (Array.isArray(data.countries)) {
+      tag.countries = Array.from(new Set(data.countries.map(c => String(c || '').trim()).filter(Boolean)));
+    }
+    if (Array.isArray(data.visa_type_ids)) {
+      tag.visa_type_ids = Array.from(new Set(data.visa_type_ids.map(n => Number(n)).filter(n => Number.isInteger(n) && n > 0)));
+    }
+    if (Array.isArray(data.visa_keywords)) {
+      tag.visa_keywords = Array.from(new Set(data.visa_keywords.map(k => String(k || '').trim()).filter(Boolean)));
+    }
+    if (data.color_theme !== undefined && ['amber', 'rose', 'sky', 'violet', 'emerald'].includes(String(data.color_theme))) {
+      tag.color_theme = data.color_theme;
+    }
+    if (data.is_active !== undefined) {
+      tag.is_active = Number(data.is_active) ? 1 : 0;
+    }
+    tag.updated_at = new Date().toISOString();
+
+    this.persistRequirementTagsToSettings();
+    this.logActivity(
+      userId,
+      'UPDATE_REQUIREMENT_TAG',
+      'SETTINGS',
+      tag.id,
+      `Updated custom reminder tag "${tag.tag_label}"`
+    );
+    return tag;
+  },
+
+  async deleteRequirementTag(id: number, userId = 1): Promise<boolean> {
+    if (!Array.isArray(store.visa_requirement_tags)) return false;
+    const idx = store.visa_requirement_tags.findIndex(t => Number(t.id) === Number(id));
+    if (idx === -1) return false;
+    const [removed] = store.visa_requirement_tags.splice(idx, 1);
+    this.persistRequirementTagsToSettings();
+    this.logActivity(
+      userId,
+      'DELETE_REQUIREMENT_TAG',
+      'SETTINGS',
+      id,
+      `Deleted custom reminder tag "${removed.tag_label}"`
+    );
     return true;
   },
 

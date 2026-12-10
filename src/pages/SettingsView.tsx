@@ -44,6 +44,9 @@ import {
   Receipt,
   Upload,
   GripVertical,
+  Tag,
+  BellRing,
+  Search,
 } from 'lucide-react';
 import { api } from '../services/api';
 import {
@@ -61,17 +64,35 @@ import {
   PurgeExecuteResult,
   InvoiceSettings,
   InvoiceCatalogItem,
+  VisaRequirementTag,
+  RequirementTagColor,
 } from '../types';
+import {
+  REQUIREMENT_TAG_THEMES,
+  getRequirementTagTheme,
+  formatRuleConditionsSummary,
+} from '../utils/requirementTags';
 import { getInvoiceLogoCandidates } from '../utils/imageUrl';
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
 import { getLocalDateString, addDaysLocal } from '../utils/date';
+
+export type SettingsSubTab =
+  | 'fields'
+  | 'visatypes'
+  | 'countries'
+  | 'tags'
+  | 'hotels'
+  | 'invoices'
+  | 'users'
+  | 'cleanup'
+  | 'security';
 
 interface SettingsViewProps {
   currentUser: User | null;
   dbStatus: DatabaseStatus | null;
   onOpenDbModal?: () => void;
-  initialTab?: 'fields' | 'visatypes' | 'countries' | 'hotels' | 'invoices' | 'users' | 'cleanup' | 'security';
-  onTabChange?: (tab: 'fields' | 'visatypes' | 'countries' | 'hotels' | 'invoices' | 'users' | 'cleanup' | 'security') => void;
+  initialTab?: SettingsSubTab;
+  onTabChange?: (tab: SettingsSubTab) => void;
   onHotelsUpdated?: () => void;
   onDataPurged?: () => void;
 }
@@ -86,7 +107,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onDataPurged,
 }) => {
   const isSuperAdmin = currentUser?.role === 'super_admin';
-  const [activeTab, setActiveTab] = useState<'fields' | 'visatypes' | 'countries' | 'hotels' | 'invoices' | 'users' | 'cleanup' | 'security'>(
+  const [activeTab, setActiveTab] = useState<SettingsSubTab>(
     initialTab === ('database' as any) ? 'fields' : initialTab
   );
 
@@ -98,7 +119,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   }, [initialTab]);
 
-  const handleSelectTab = (tab: 'fields' | 'visatypes' | 'countries' | 'hotels' | 'invoices' | 'users' | 'cleanup' | 'security') => {
+  const handleSelectTab = (tab: SettingsSubTab) => {
     setActiveTab(tab);
     if (onTabChange) {
       onTabChange(tab);
@@ -185,6 +206,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [editingCountry, setEditingCountry] = useState<Country | null>(null);
   const [editCountryName, setEditCountryName] = useState('');
   const [editCountryCode, setEditCountryCode] = useState('');
+
+  // Custom Reminder Tags State
+  const [requirementTags, setRequirementTags] = useState<VisaRequirementTag[]>([]);
+  const [tagModalOpen, setTagModalOpen] = useState(false);
+  const [editingTag, setEditingTag] = useState<VisaRequirementTag | null>(null);
+  const [tagLabel, setTagLabel] = useState('');
+  const [tagDescription, setTagDescription] = useState('');
+  const [tagCountryMode, setTagCountryMode] = useState<'specific' | 'all'>('specific');
+  const [tagSelectedCountries, setTagSelectedCountries] = useState<string[]>([]);
+  const [tagCountrySearch, setTagCountrySearch] = useState('');
+  const [tagCustomCountryInput, setTagCustomCountryInput] = useState('');
+  const [tagVisaMode, setTagVisaMode] = useState<'specific' | 'all'>('specific');
+  const [tagSelectedVisaIds, setTagSelectedVisaIds] = useState<number[]>([]);
+  const [tagSelectedVisaKeywords, setTagSelectedVisaKeywords] = useState<string[]>([]);
+  const [tagCustomVisaKeyword, setTagCustomVisaKeyword] = useState('');
+  const [tagColorTheme, setTagColorTheme] = useState<RequirementTagColor>('amber');
+  const [tagIsActive, setTagIsActive] = useState<number>(1);
+  const [savingTag, setSavingTag] = useState(false);
+  const [tagFormError, setTagFormError] = useState<string | null>(null);
 
   // Hotels State
   const [hotels, setHotels] = useState<Hotel[]>([]);
@@ -396,16 +436,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<{ type: 'field' | 'visatype' | 'country' | 'user' | 'hotel' | 'hotelroom'; id: number; name: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ type: 'field' | 'visatype' | 'country' | 'tag' | 'user' | 'hotel' | 'hotelroom'; id: number; name: string } | null>(null);
   const [deletingItem, setDeletingItem] = useState(false);
 
   const loadData = async () => {
     try {
       setLoadingFields(true);
-      const [flds, vts, ctrs, usrs, htls, invS, catItems] = await Promise.all([
+      const [flds, vts, ctrs, reqTags, usrs, htls, invS, catItems] = await Promise.all([
         api.getCustomFields(false),
         api.getVisaTypes(false),
         api.getCountries(false),
+        api.getRequirementTags(false).catch(() => []),
         api.getUsers(),
         api.getHotels(false),
         api.getInvoiceSettings().catch(() => null),
@@ -414,6 +455,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setCustomFields(flds);
       setVisaTypes(vts);
       setCountries(ctrs);
+      setRequirementTags(Array.isArray(reqTags) ? reqTags : []);
       setUsers(usrs);
       setHotels(htls);
       if (invS) {
@@ -1141,6 +1183,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       } else if (deleteTarget.type === 'country') {
         await api.deleteCountry(deleteTarget.id);
         showFeedback('Country removed from list');
+      } else if (deleteTarget.type === 'tag') {
+        await api.deleteRequirementTag(deleteTarget.id);
+        showFeedback(`Reminder tag "${deleteTarget.name}" removed`);
+        if (onDataPurged) onDataPurged();
       } else if (deleteTarget.type === 'user') {
         await api.deleteUser(deleteTarget.id);
         showFeedback('User account removed');
@@ -1160,6 +1206,152 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setDeleteTarget(null);
     } finally {
       setDeletingItem(false);
+    }
+  };
+
+  // Custom Reminder Tag Rule Handlers
+  const handleOpenAddTag = () => {
+    setEditingTag(null);
+    setTagLabel('');
+    setTagDescription('');
+    setTagCountryMode('specific');
+    setTagSelectedCountries([]);
+    setTagCountrySearch('');
+    setTagCustomCountryInput('');
+    setTagVisaMode('specific');
+    setTagSelectedVisaIds([]);
+    setTagSelectedVisaKeywords([]);
+    setTagCustomVisaKeyword('');
+    setTagColorTheme('amber');
+    setTagIsActive(1);
+    setTagFormError(null);
+    setTagModalOpen(true);
+  };
+
+  const handleOpenEditTag = (tag: VisaRequirementTag) => {
+    setEditingTag(tag);
+    setTagLabel(tag.tag_label);
+    setTagDescription(tag.description || '');
+    const cList = Array.isArray(tag.countries) ? tag.countries.filter(Boolean) : [];
+    setTagCountryMode(cList.length > 0 ? 'specific' : 'all');
+    setTagSelectedCountries(cList);
+    setTagCountrySearch('');
+    setTagCustomCountryInput('');
+
+    const vIds = Array.isArray(tag.visa_type_ids) ? tag.visa_type_ids.map(Number).filter(n => n > 0) : [];
+    const vKws = Array.isArray(tag.visa_keywords) ? tag.visa_keywords.filter(Boolean) : [];
+    setTagVisaMode(vIds.length > 0 || vKws.length > 0 ? 'specific' : 'all');
+    setTagSelectedVisaIds(vIds);
+    setTagSelectedVisaKeywords(vKws);
+    setTagCustomVisaKeyword('');
+    setTagColorTheme(tag.color_theme || 'amber');
+    setTagIsActive(Number(tag.is_active) === 0 ? 0 : 1);
+    setTagFormError(null);
+    setTagModalOpen(true);
+  };
+
+  const handleToggleTagCountry = (countryName: string) => {
+    const clean = countryName.trim();
+    if (!clean) return;
+    setTagSelectedCountries((prev) =>
+      prev.some((c) => c.toLowerCase() === clean.toLowerCase())
+        ? prev.filter((c) => c.toLowerCase() !== clean.toLowerCase())
+        : [...prev, clean]
+    );
+  };
+
+  const handleAddCustomCountryToTag = () => {
+    const clean = tagCustomCountryInput.trim();
+    if (!clean) return;
+    if (!tagSelectedCountries.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+      setTagSelectedCountries((prev) => [...prev, clean]);
+    }
+    setTagCustomCountryInput('');
+  };
+
+  const handleToggleTagVisaId = (visaId: number) => {
+    setTagSelectedVisaIds((prev) =>
+      prev.includes(visaId) ? prev.filter((id) => id !== visaId) : [...prev, visaId]
+    );
+  };
+
+  const handleToggleTagVisaKeyword = (kw: string) => {
+    const clean = kw.trim().toUpperCase();
+    if (!clean) return;
+    setTagSelectedVisaKeywords((prev) =>
+      prev.some((k) => k.toUpperCase() === clean)
+        ? prev.filter((k) => k.toUpperCase() !== clean)
+        : [...prev, clean]
+    );
+  };
+
+  const handleAddCustomVisaKeyword = () => {
+    const clean = tagCustomVisaKeyword.trim().toUpperCase();
+    if (!clean) return;
+    if (!tagSelectedVisaKeywords.some((k) => k.toUpperCase() === clean)) {
+      setTagSelectedVisaKeywords((prev) => [...prev, clean]);
+    }
+    setTagCustomVisaKeyword('');
+  };
+
+  const handleSaveRequirementTag = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tagLabel.trim()) {
+      setTagFormError('Please enter a Reminder Tag Label (e.g. "Flight Ticket Required").');
+      return;
+    }
+    if (tagCountryMode === 'specific' && tagSelectedCountries.length === 0) {
+      setTagFormError('Please select at least one Country / Nationality, or switch to "All Nationalities".');
+      return;
+    }
+    if (tagVisaMode === 'specific' && tagSelectedVisaIds.length === 0 && tagSelectedVisaKeywords.length === 0) {
+      setTagFormError('Please select at least one Visa Category / Code (such as S1, S2), or switch to "All Visa Categories".');
+      return;
+    }
+
+    setSavingTag(true);
+    setTagFormError(null);
+    try {
+      const payload = {
+        tag_label: tagLabel.trim(),
+        description: tagDescription.trim() || null,
+        countries: tagCountryMode === 'specific' ? tagSelectedCountries : [],
+        visa_type_ids: tagVisaMode === 'specific' ? tagSelectedVisaIds : [],
+        visa_keywords: tagVisaMode === 'specific' ? tagSelectedVisaKeywords : [],
+        color_theme: tagColorTheme,
+        is_active: tagIsActive,
+      };
+
+      if (editingTag) {
+        await api.updateRequirementTag(editingTag.id, payload);
+        showFeedback(`Updated reminder tag "${payload.tag_label}"`);
+      } else {
+        await api.createRequirementTag(payload);
+        showFeedback(`Created reminder tag "${payload.tag_label}"`);
+      }
+      setTagModalOpen(false);
+      await loadData();
+      if (onDataPurged) onDataPurged();
+    } catch (err: any) {
+      setTagFormError(err.message || 'Failed to save reminder tag rule.');
+    } finally {
+      setSavingTag(false);
+    }
+  };
+
+  const handleToggleRequirementTagActive = async (tag: VisaRequirementTag) => {
+    try {
+      const nextActive = Number(tag.is_active) === 1 ? 0 : 1;
+      await api.updateRequirementTag(tag.id, { is_active: nextActive });
+      showFeedback(
+        nextActive === 1
+          ? `Activated reminder tag "${tag.tag_label}"`
+          : `Paused reminder tag "${tag.tag_label}"`
+      );
+      await loadData();
+      if (onDataPurged) onDataPurged();
+    } catch (err: any) {
+      showFeedback(err.message || 'Failed to toggle reminder tag');
     }
   };
 
@@ -1424,6 +1616,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <span>Countries & Nationalities</span>
           <span className="text-[10px] bg-slate-100 px-1.5 py-0.2 rounded-full font-bold">
             {countries.length}
+          </span>
+        </button>
+
+        <button
+          onClick={() => handleSelectTab('tags')}
+          className={`pb-3 px-3.5 border-b-2 transition whitespace-nowrap flex items-center gap-1.5 ${
+            activeTab === 'tags'
+              ? 'border-amber-600 text-amber-800 font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Tag className="w-3.5 h-3.5 text-amber-600" />
+          <span>Custom Reminder Tags</span>
+          <span className="text-[10px] bg-amber-50 text-amber-800 border border-amber-200 px-1.5 py-0.2 rounded-full font-bold">
+            {requirementTags.length}
           </span>
         </button>
 
@@ -2187,6 +2394,645 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               ))}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tab: Custom Reminder Tags (Nationality + Visa Requirement Rules) */}
+      {activeTab === 'tags' && (
+        <div className="space-y-5">
+          {/* Header Banner */}
+          <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="w-7 h-7 rounded-lg bg-amber-100 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0">
+                  <BellRing className="w-4 h-4" />
+                </span>
+                <h3 className="font-bold text-sm sm:text-base text-slate-900">
+                  Custom Application Reminder Tags &amp; Extra Document Rules
+                </h3>
+              </div>
+              <p className="text-xs text-slate-600 max-w-3xl leading-relaxed">
+                Define smart conditional reminder tags based on client nationality and visa category. For example, if a client is from{' '}
+                <span className="font-semibold text-slate-900">Yemen</span> and applying for an{' '}
+                <span className="font-semibold text-slate-900">S1 or S2</span> visa, the system will automatically display a{' '}
+                <span className="font-semibold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded border border-amber-200">
+                  Flight Ticket Required
+                </span>{' '}
+                reminder tag in the Applications tab on both desktop and mobile views.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleOpenAddTag}
+              className="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center justify-center gap-1.5 shrink-0 transition cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Create Reminder Tag</span>
+            </button>
+          </div>
+
+          {/* Rules List */}
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Tag className="w-4 h-4 text-amber-600" />
+                <span className="font-bold text-xs text-slate-800">
+                  Configured Reminder Tag Rules ({requirementTags.length})
+                </span>
+              </div>
+              <span className="text-[11px] text-slate-500">
+                Active rules automatically evaluate and highlight matching applications in real time
+              </span>
+            </div>
+
+            {requirementTags.length === 0 ? (
+              <div className="p-8 text-center space-y-3">
+                <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto">
+                  <Tag className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h4 className="text-sm font-bold text-slate-900">No Custom Reminder Tags Configured</h4>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    Create your first rule to remind staff when specific nationalities or visa categories require extra documents like flight tickets or police clearance.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleOpenAddTag}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold shadow-xs transition cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add First Reminder Tag</span>
+                </button>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {requirementTags.map((rule) => {
+                  const theme = getRequirementTagTheme(rule.color_theme);
+                  const { countrySummary, visaSummary } = formatRuleConditionsSummary(rule, visaTypes);
+                  const isActive = Number(rule.is_active) === 1;
+
+                  return (
+                    <div
+                      key={rule.id}
+                      className={`p-4 sm:p-5 transition flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+                        isActive ? 'hover:bg-slate-50/70' : 'bg-slate-50/50 opacity-70'
+                      }`}
+                    >
+                      {/* Left: Tag Badge Preview & Conditions */}
+                      <div className="space-y-2.5 min-w-0 flex-1">
+                        <div className="flex items-center gap-2.5 flex-wrap">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold border shadow-2xs ${theme.badgeBg} ${theme.badgeText} ${theme.badgeBorder}`}
+                          >
+                            <BellRing className={`w-3.5 h-3.5 shrink-0 ${theme.iconColor}`} />
+                            <span>{rule.tag_label}</span>
+                          </span>
+
+                          {!isActive && (
+                            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-200 text-slate-600">
+                              Paused
+                            </span>
+                          )}
+                        </div>
+
+                        {rule.description && (
+                          <p className="text-xs text-slate-600 leading-relaxed">
+                            {rule.description}
+                          </p>
+                        )}
+
+                        {/* Condition Pills */}
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200/80 text-slate-700">
+                            <Globe className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                            <span className="text-slate-500 font-medium">Nationality:</span>
+                            <span className="font-bold text-slate-900">{countrySummary}</span>
+                          </div>
+
+                          <span className="text-slate-400 font-bold">+</span>
+
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200/80 text-slate-700">
+                            <FileText className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                            <span className="text-slate-500 font-medium">Visa Category:</span>
+                            <span className="font-bold text-slate-900">{visaSummary}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Right: Actions */}
+                      <div className="flex items-center justify-end gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleRequirementTagActive(rule)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                            isActive
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                              : 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
+                          }`}
+                          title={isActive ? 'Rule is active (Click to pause)' : 'Rule is paused (Click to activate)'}
+                        >
+                          {isActive ? (
+                            <>
+                              <ToggleRight className="w-4 h-4 text-emerald-600" />
+                              <span>Active</span>
+                            </>
+                          ) : (
+                            <>
+                              <ToggleLeft className="w-4 h-4 text-slate-400" />
+                              <span>Paused</span>
+                            </>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditTag(rule)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition cursor-pointer"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                          <span>Edit Rule</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteTarget({
+                              type: 'tag',
+                              id: rule.id,
+                              name: rule.tag_label,
+                            })
+                          }
+                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition cursor-pointer"
+                          title="Delete Reminder Tag Rule"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Custom Reminder Tag Create / Edit Modal */}
+      {tagModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !savingTag) setTagModalOpen(false);
+          }}
+        >
+          <div
+            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !savingTag) setTagModalOpen(false);
+            }}
+          />
+          <div
+            className="relative bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-amber-100 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+                  <Tag className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-sm sm:text-base text-slate-900">
+                    {editingTag ? 'Edit Custom Reminder Tag Rule' : 'New Custom Reminder Tag Rule'}
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Automatically display a reminder tag in the Applications tab when conditions match
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !savingTag && setTagModalOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200/60 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Form Body */}
+            <form onSubmit={handleSaveRequirementTag} className="p-5 space-y-5 overflow-y-auto flex-1">
+              {tagFormError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-semibold text-rose-700 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{tagFormError}</span>
+                </div>
+              )}
+
+              {/* Step 1: Reminder Tag Label & Quick Presets */}
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-slate-800">
+                  1. Reminder Tag Label (Shown on Application) <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={tagLabel}
+                  onChange={(e) => setTagLabel(e.target.value)}
+                  placeholder="e.g. Flight Ticket Required"
+                  className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600"
+                />
+                <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                  <span className="text-[11px] text-slate-400 font-medium">Quick presets:</span>
+                  {[
+                    'Flight Ticket Required',
+                    'Police Clearance Required',
+                    'Hotel Voucher Required',
+                    'Official PU Letter Required',
+                    '6-Month Bank Statement',
+                  ].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setTagLabel(preset)}
+                      className={`text-[11px] px-2 py-0.5 rounded-md border transition cursor-pointer ${
+                        tagLabel === preset
+                          ? 'bg-amber-100 text-amber-900 border-amber-300 font-bold'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Extra File / Requirement Details */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-slate-800">
+                  Extra File / Requirement Note <span className="text-slate-400 font-normal">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={tagDescription}
+                  onChange={(e) => setTagDescription(e.target.value)}
+                  placeholder="e.g. Extra file required: Confirmed flight ticket for Yemen nationals applying for S1 or S2 visa."
+                  className="w-full px-3.5 py-2 border border-slate-300 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600"
+                />
+              </div>
+
+              {/* Step 2: Nationality / Country Trigger Condition */}
+              <div className="space-y-2.5 p-3.5 bg-slate-50/80 rounded-xl border border-slate-200">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-900">
+                      2. When Client Nationality / Country is:
+                    </label>
+                    <p className="text-[11px] text-slate-500">
+                      Choose specific nationalities (e.g. Yemen) or apply to all countries
+                    </p>
+                  </div>
+                  <div className="inline-flex rounded-lg bg-white p-0.5 border border-slate-200 self-start">
+                    <button
+                      type="button"
+                      onClick={() => setTagCountryMode('specific')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                        tagCountryMode === 'specific'
+                          ? 'bg-sky-700 text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Specific Countries
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTagCountryMode('all')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                        tagCountryMode === 'all'
+                          ? 'bg-sky-700 text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      All Nationalities
+                    </button>
+                  </div>
+                </div>
+
+                {tagCountryMode === 'specific' && (
+                  <div className="space-y-2.5 pt-1">
+                    {/* Selected countries pills */}
+                    {tagSelectedCountries.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 p-2 bg-white rounded-lg border border-sky-200">
+                        <span className="text-[11px] font-semibold text-slate-500 mr-1">Selected:</span>
+                        {tagSelectedCountries.map((cName) => (
+                          <span
+                            key={cName}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-100 text-sky-900 border border-sky-300 text-xs font-bold"
+                          >
+                            <span>{cName}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleTagCountry(cName)}
+                              className="text-sky-700 hover:text-sky-950"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Search or custom country input */}
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <div className="relative flex-1">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={tagCountrySearch}
+                          onChange={(e) => setTagCountrySearch(e.target.value)}
+                          placeholder="Filter countries (e.g. Yemen, Pakistan, Iraq)..."
+                          className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900"
+                        />
+                      </div>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={tagCustomCountryInput}
+                          onChange={(e) => setTagCustomCountryInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleAddCustomCountryToTag();
+                            }
+                          }}
+                          placeholder="Or type custom country..."
+                          className="flex-1 sm:w-44 px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAddCustomCountryToTag}
+                          className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-semibold shrink-0 cursor-pointer"
+                        >
+                          Add
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Clickable country list */}
+                    <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto p-1">
+                      {Array.from(
+                        new Set([
+                          'Yemen',
+                          ...countries.filter((c) => c.is_active !== 0).map((c) => c.name),
+                        ])
+                      )
+                        .filter((cName) =>
+                          !tagCountrySearch.trim()
+                            ? true
+                            : cName.toLowerCase().includes(tagCountrySearch.trim().toLowerCase())
+                        )
+                        .map((cName) => {
+                          const isSelected = tagSelectedCountries.some(
+                            (sel) => sel.toLowerCase() === cName.toLowerCase()
+                          );
+                          return (
+                            <button
+                              key={cName}
+                              type="button"
+                              onClick={() => handleToggleTagCountry(cName)}
+                              className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer flex items-center gap-1 ${
+                                isSelected
+                                  ? 'bg-sky-700 text-white border-sky-700 shadow-2xs'
+                                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              {isSelected && <Check className="w-3 h-3" />}
+                              <span>{cName}</span>
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Step 3: Visa Category / Code Trigger Condition */}
+              <div className="space-y-2.5 p-3.5 bg-slate-50/80 rounded-xl border border-slate-200">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-900">
+                      3. And Applying for Visa Category / Code:
+                    </label>
+                    <p className="text-[11px] text-slate-500">
+                      Select visa codes (e.g. S1, S2) or specific China visa categories
+                    </p>
+                  </div>
+                  <div className="inline-flex rounded-lg bg-white p-0.5 border border-slate-200 self-start">
+                    <button
+                      type="button"
+                      onClick={() => setTagVisaMode('specific')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                        tagVisaMode === 'specific'
+                          ? 'bg-indigo-700 text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Specific Visa Types
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTagVisaMode('all')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                        tagVisaMode === 'all'
+                          ? 'bg-indigo-700 text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      All Visa Categories
+                    </button>
+                  </div>
+                </div>
+
+                {tagVisaMode === 'specific' && (
+                  <div className="space-y-3 pt-1">
+                    {/* Quick Visa Code Keywords (S1, S2, L, M, X1, X2, Q1, Q2, Z, F) */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-slate-700">
+                          Match by Visa Code Keyword (e.g. S1, S2):
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={tagCustomVisaKeyword}
+                            onChange={(e) => setTagCustomVisaKeyword(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddCustomVisaKeyword();
+                              }
+                            }}
+                            placeholder="Custom code (e.g. G, R)..."
+                            className="w-36 px-2 py-1 bg-white border border-slate-300 rounded text-[11px] text-slate-900"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddCustomVisaKeyword}
+                            className="px-2 py-1 bg-slate-800 text-white rounded text-[11px] font-semibold cursor-pointer"
+                          >
+                            + Code
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {Array.from(
+                          new Set(['S1', 'S2', 'L', 'M', 'X1', 'X2', 'Z', 'Q1', 'Q2', 'F', ...tagSelectedVisaKeywords])
+                        ).map((code) => {
+                          const selected = tagSelectedVisaKeywords.some(
+                            (k) => k.toUpperCase() === code.toUpperCase()
+                          );
+                          return (
+                            <button
+                              key={code}
+                              type="button"
+                              onClick={() => handleToggleTagVisaKeyword(code)}
+                              className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer flex items-center gap-1 ${
+                                selected
+                                  ? 'bg-indigo-700 text-white border-indigo-700 shadow-2xs'
+                                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              {selected && <Check className="w-3 h-3" />}
+                              <span>{code} Visa</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Configured Visa Categories List */}
+                    <div className="space-y-1.5 pt-1 border-t border-slate-200/80">
+                      <span className="text-[11px] font-bold text-slate-700 block">
+                        Or Match Exact Configured Visa Categories:
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto">
+                        {visaTypes.map((vt) => {
+                          const selected = tagSelectedVisaIds.includes(vt.id);
+                          return (
+                            <button
+                              key={vt.id}
+                              type="button"
+                              onClick={() => handleToggleTagVisaId(vt.id)}
+                              className={`px-2.5 py-1.5 rounded-lg text-left text-xs font-semibold border transition cursor-pointer flex items-center gap-2 ${
+                                selected
+                                  ? 'bg-indigo-50 text-indigo-950 border-indigo-300 font-bold'
+                                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              <div
+                                className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                                  selected
+                                    ? 'bg-indigo-700 border-indigo-700 text-white'
+                                    : 'border-slate-300 bg-white'
+                                }`}
+                              >
+                                {selected && <Check className="w-3 h-3" />}
+                              </div>
+                              <span className="truncate">{vt.name}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Step 4: Badge Color Theme & Live Preview */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                <div className="space-y-2">
+                  <label className="block text-xs font-bold text-slate-800">
+                    4. Reminder Tag Color Style
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {(Object.keys(REQUIREMENT_TAG_THEMES) as RequirementTagColor[]).map((colorKey) => {
+                      const t = REQUIREMENT_TAG_THEMES[colorKey];
+                      const isSelected = tagColorTheme === colorKey;
+                      return (
+                        <button
+                          key={colorKey}
+                          type="button"
+                          onClick={() => setTagColorTheme(colorKey)}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer flex items-center gap-1.5 ${
+                            t.badgeBg
+                          } ${t.badgeText} ${t.badgeBorder} ${
+                            isSelected ? 'ring-2 ring-offset-1 ring-slate-800' : 'opacity-75 hover:opacity-100'
+                          }`}
+                        >
+                          <span className={`w-2 h-2 rounded-full ${t.dotColor}`} />
+                          <span>{t.label.split(' ')[0]}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Live Preview Box */}
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                    Live Application Tab Preview
+                  </span>
+                  {(() => {
+                    const previewTheme = getRequirementTagTheme(tagColorTheme);
+                    return (
+                      <div className="space-y-1">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold border shadow-2xs ${previewTheme.badgeBg} ${previewTheme.badgeText} ${previewTheme.badgeBorder}`}
+                        >
+                          <BellRing className={`w-3.5 h-3.5 shrink-0 ${previewTheme.iconColor}`} />
+                          <span>{tagLabel.trim() || 'Flight Ticket Required'}</span>
+                        </span>
+                        {tagDescription.trim() && (
+                          <p className="text-[11px] text-slate-600 line-clamp-2">
+                            {tagDescription.trim()}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+              </div>
+
+              {/* Modal Footer */}
+              <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={savingTag}
+                  onClick={() => setTagModalOpen(false)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingTag}
+                  className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                >
+                  {savingTag ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Saving Rule...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>{editingTag ? 'Save Rule Changes' : 'Save Reminder Tag Rule'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

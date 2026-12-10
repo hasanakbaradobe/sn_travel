@@ -48,6 +48,7 @@ import {
   Hotel,
   HotelBooking,
   FollowUp,
+  VisaRequirementTag,
 } from './types';
 
 const ViewLoadingSkeleton: React.FC = () => (
@@ -78,7 +79,7 @@ const ViewLoadingSkeleton: React.FC = () => (
 export default function App() {
   // Navigation & View State
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
-  const [settingsTab, setSettingsTab] = useState<'fields' | 'visatypes' | 'countries' | 'hotels' | 'invoices' | 'users' | 'cleanup' | 'security'>('fields');
+  const [settingsTab, setSettingsTab] = useState<'fields' | 'visatypes' | 'countries' | 'tags' | 'hotels' | 'invoices' | 'users' | 'cleanup' | 'security'>('fields');
   const [selectedClientId, setSelectedClientId] = useState<number | null>(null);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
@@ -148,6 +149,9 @@ export default function App() {
   const [visaTypes, setVisaTypes] = useState<VisaType[]>(() =>
     (initialSnapshotRef.current?.visaTypes || []).filter((v) => v.is_active !== 0)
   );
+  const [requirementTags, setRequirementTags] = useState<VisaRequirementTag[]>(
+    () => initialSnapshotRef.current?.requirementTags || []
+  );
   const [hotels, setHotels] = useState<Hotel[]>(() => initialSnapshotRef.current?.hotels || []);
   const [hotelBookings, setHotelBookings] = useState<HotelBooking[]>(() => initialSnapshotRef.current?.hotelBookings || []);
   const [followUps, setFollowUps] = useState<FollowUp[]>(() => initialSnapshotRef.current?.followUps || []);
@@ -168,6 +172,7 @@ export default function App() {
     if (Array.isArray(data.applications)) setApplications(data.applications);
     if (Array.isArray(data.tasks)) setTasks(data.tasks);
     if (Array.isArray(data.visaTypes)) setVisaTypes(data.visaTypes.filter((v) => v.is_active !== 0));
+    if (Array.isArray(data.requirementTags)) setRequirementTags(data.requirementTags);
     if (Array.isArray(data.hotels)) setHotels(data.hotels);
     if (Array.isArray(data.hotelBookings)) setHotelBookings(data.hotelBookings);
     if (Array.isArray(data.followUps)) setFollowUps(data.followUps);
@@ -206,13 +211,14 @@ export default function App() {
           applyBootstrapData(data);
         } catch {
           // Fallback if bootstrap fails
-          const [mtrRes, clsRes, appsRes, tsksRes, vtsRes, htlsRes, hbkgsRes, fusRes, dbsRes, usrsRes] =
+          const [mtrRes, clsRes, appsRes, tsksRes, vtsRes, reqTagsRes, htlsRes, hbkgsRes, fusRes, dbsRes, usrsRes] =
             await Promise.allSettled([
               api.getDashboardMetrics(),
               api.getClients(),
               api.getApplications(),
               api.getTasks(),
               api.getVisaTypes(true),
+              api.getRequirementTags(false),
               api.getHotels(false),
               api.getHotelBookings(),
               api.getFollowUps(),
@@ -224,6 +230,7 @@ export default function App() {
           if (appsRes.status === 'fulfilled') setApplications(appsRes.value);
           if (tsksRes.status === 'fulfilled') setTasks(tsksRes.value);
           if (vtsRes.status === 'fulfilled') setVisaTypes(vtsRes.value);
+          if (reqTagsRes.status === 'fulfilled') setRequirementTags(reqTagsRes.value);
           if (htlsRes.status === 'fulfilled') setHotels(htlsRes.value);
           if (hbkgsRes.status === 'fulfilled') setHotelBookings(hbkgsRes.value);
           if (fusRes.status === 'fulfilled') setFollowUps(fusRes.value);
@@ -1081,9 +1088,14 @@ export default function App() {
                 applications={applications}
                 loading={loading}
                 visaTypes={visaTypes}
+                requirementTags={requirementTags}
                 onOpenClient={handleOpenClient}
                 onOpenNewApplication={() => handleOpenNewAppForClient()}
                 onOpenStatusModal={handleOpenStatusModal}
+                onOpenSettingsTags={() => {
+                  setSettingsTab('tags');
+                  navigateTo('settings');
+                }}
                 searchFilter={globalSearch}
                 onRefreshData={() => refreshAllData(true)}
               />

@@ -623,6 +623,7 @@ function buildBootstrapPayload(currentUser: any) {
     visaTypes: dbService.getVisaTypes(),
     countries: dbService.getCountries(),
     customFields: dbService.getCustomFields(),
+    requirementTags: dbService.getRequirementTags(),
     dbStatus: dbService.getStatus(),
     users: usersPayload,
   };
@@ -1313,6 +1314,94 @@ apiRouter.delete('/countries/:id', requireAdminOrSuperAdmin, async (req: Request
   }
   invalidateReferenceCache('countries_');
   return res.json({ message: 'Country deleted' });
+});
+
+// --------------------------------------------------------------------------
+// Custom Reminder Tags Endpoints (Visa / Nationality Requirement Rules)
+// --------------------------------------------------------------------------
+apiRouter.get('/requirement-tags', (req: Request, res: Response) => {
+  const { active_only } = req.query;
+  const cacheKey = `requirement_tags_${active_only === 'true'}`;
+  const cached = getCachedReference(cacheKey);
+  if (cached) return res.json(cached);
+
+  const list = dbService.getRequirementTags(active_only === 'true');
+  setCachedReference(cacheKey, list, 60000);
+  return res.json(list);
+});
+
+apiRouter.post('/requirement-tags', async (req: Request, res: Response) => {
+  const currentUser = (req as any).user;
+  const { tag_label, description, countries, visa_type_ids, visa_keywords, color_theme, is_active } = req.body || {};
+
+  if (!tag_label || !String(tag_label).trim()) {
+    return res.status(400).json({ error: 'Reminder tag label is required' });
+  }
+  if (String(tag_label).trim().length > 150) {
+    return res.status(400).json({ error: 'Reminder tag label cannot exceed 150 characters' });
+  }
+
+  const tag = await dbService.createRequirementTag(
+    {
+      tag_label: String(tag_label).trim(),
+      description: description ? String(description).trim().slice(0, 500) : null,
+      countries: Array.isArray(countries) ? countries : [],
+      visa_type_ids: Array.isArray(visa_type_ids) ? visa_type_ids : [],
+      visa_keywords: Array.isArray(visa_keywords) ? visa_keywords : [],
+      color_theme,
+      is_active: is_active !== undefined ? (Number(is_active) ? 1 : 0) : 1,
+    },
+    currentUser.id
+  );
+  invalidateReferenceCache('requirement_tags_');
+  return res.status(201).json(tag);
+});
+
+apiRouter.put('/requirement-tags/:id', async (req: Request, res: Response) => {
+  const currentUser = (req as any).user;
+  const id = parsePositiveId(req.params.id);
+  if (!id) {
+    return res.status(400).json({ error: 'Invalid reminder tag ID' });
+  }
+
+  const { tag_label, description, countries, visa_type_ids, visa_keywords, color_theme, is_active } = req.body || {};
+  if (tag_label !== undefined && !String(tag_label).trim()) {
+    return res.status(400).json({ error: 'Reminder tag label cannot be empty' });
+  }
+
+  const updated = await dbService.updateRequirementTag(
+    id,
+    {
+      ...(tag_label !== undefined ? { tag_label: String(tag_label).trim().slice(0, 150) } : {}),
+      ...(description !== undefined ? { description: description ? String(description).trim().slice(0, 500) : null } : {}),
+      ...(Array.isArray(countries) ? { countries } : {}),
+      ...(Array.isArray(visa_type_ids) ? { visa_type_ids } : {}),
+      ...(Array.isArray(visa_keywords) ? { visa_keywords } : {}),
+      ...(color_theme !== undefined ? { color_theme } : {}),
+      ...(is_active !== undefined ? { is_active: Number(is_active) ? 1 : 0 } : {}),
+    },
+    currentUser.id
+  );
+  if (!updated) {
+    return res.status(404).json({ error: 'Reminder tag not found' });
+  }
+  invalidateReferenceCache('requirement_tags_');
+  return res.json(updated);
+});
+
+apiRouter.delete('/requirement-tags/:id', async (req: Request, res: Response) => {
+  const currentUser = (req as any).user;
+  const id = parsePositiveId(req.params.id);
+  if (!id) {
+    return res.status(400).json({ error: 'Invalid reminder tag ID' });
+  }
+
+  const deleted = await dbService.deleteRequirementTag(id, currentUser.id);
+  if (!deleted) {
+    return res.status(404).json({ error: 'Reminder tag not found' });
+  }
+  invalidateReferenceCache('requirement_tags_');
+  return res.json({ message: 'Reminder tag deleted successfully' });
 });
 
 // --------------------------------------------------------------------------

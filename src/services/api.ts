@@ -10,6 +10,7 @@ import {
   CustomField,
   Country,
   VisaType,
+  VisaRequirementTag,
   VisaApplication,
   ApplicationDetail,
   Task,
@@ -60,6 +61,7 @@ export interface BootstrapPayload {
   visaTypes: VisaType[];
   countries: Country[];
   customFields: CustomField[];
+  requirementTags?: VisaRequirementTag[];
   dbStatus?: DatabaseStatus;
   users?: User[];
 }
@@ -790,6 +792,39 @@ class ApiService {
 
   async deleteCountry(id: number): Promise<{ message: string }> {
     return this.request<{ message: string }>(`/countries/${id}`, {
+      method: 'DELETE',
+    });
+  }
+
+  // Custom Reminder Tags (Visa / Nationality Requirement Rules)
+  async getRequirementTags(activeOnly = false): Promise<VisaRequirementTag[]> {
+    return this.request<VisaRequirementTag[]>(`/requirement-tags${activeOnly ? '?active_only=true' : ''}`);
+  }
+
+  async createRequirementTag(data: {
+    tag_label: string;
+    description?: string | null;
+    countries?: string[];
+    visa_type_ids?: number[];
+    visa_keywords?: string[];
+    color_theme?: VisaRequirementTag['color_theme'];
+    is_active?: number;
+  }): Promise<VisaRequirementTag> {
+    return this.request<VisaRequirementTag>('/requirement-tags', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateRequirementTag(id: number, data: Partial<VisaRequirementTag>): Promise<VisaRequirementTag> {
+    return this.request<VisaRequirementTag>(`/requirement-tags/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteRequirementTag(id: number): Promise<{ message: string }> {
+    return this.request<{ message: string }>(`/requirement-tags/${id}`, {
       method: 'DELETE',
     });
   }

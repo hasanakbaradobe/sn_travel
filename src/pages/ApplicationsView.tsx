@@ -21,9 +21,15 @@ import {
   Plane,
   Pencil,
   X,
+  BellRing,
+  Tag,
 } from 'lucide-react';
-import { VisaApplication, ALL_APPLICATION_STATUSES, VisaType } from '../types';
+import { VisaApplication, ALL_APPLICATION_STATUSES, VisaType, VisaRequirementTag } from '../types';
 import { STATUS_CONFIG } from '../utils/status';
+import {
+  getMatchingRequirementTags,
+  getRequirementTagTheme,
+} from '../utils/requirementTags';
 import {
   parseFlightSchedule,
   formatFlightDate,
@@ -39,9 +45,11 @@ interface ApplicationsViewProps {
   applications: VisaApplication[];
   loading: boolean;
   visaTypes: VisaType[];
+  requirementTags?: VisaRequirementTag[];
   onOpenClient: (clientId: number) => void;
   onOpenNewApplication: () => void;
   onOpenStatusModal: (applicationId: number) => void;
+  onOpenSettingsTags?: () => void;
   searchFilter?: string;
   onRefreshData?: () => void;
 }
@@ -50,9 +58,11 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
   applications,
   loading,
   visaTypes,
+  requirementTags = [],
   onOpenClient,
   onOpenNewApplication,
   onOpenStatusModal,
+  onOpenSettingsTags,
   searchFilter = '',
   onRefreshData,
 }) => {
@@ -213,6 +223,91 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
     );
   };
 
+  const getAppRequirementTags = (app: VisaApplication): VisaRequirementTag[] => {
+    const effectiveVtId = localVisaTypeOverrides[app.id]?.id ?? app.visa_type_id;
+    const effectiveVtName =
+      localVisaTypeOverrides[app.id]?.name ??
+      app.visa_type_name ??
+      visaTypes.find((v) => Number(v.id) === Number(effectiveVtId))?.name ??
+      '';
+    return getMatchingRequirementTags(
+      {
+        country: app.country,
+        visa_type_id: effectiveVtId,
+        visa_type_name: effectiveVtName,
+      },
+      requirementTags,
+      visaTypes
+    );
+  };
+
+  const renderDesktopReminderTags = (app: VisaApplication) => {
+    const matchedTags = getAppRequirementTags(app);
+    if (matchedTags.length === 0) return null;
+
+    return (
+      <div className="mt-1.5 flex flex-col items-start gap-1">
+        {matchedTags.map((tag) => {
+          const theme = getRequirementTagTheme(tag.color_theme);
+          return (
+            <div
+              key={tag.id}
+              title={tag.description || `${tag.tag_label} (Custom Requirement Reminder)`}
+              className={`inline-flex flex-col items-start px-2 py-1 rounded-lg border shadow-2xs max-w-[235px] ${theme.badgeBg} ${theme.badgeBorder}`}
+            >
+              <div className={`inline-flex items-center gap-1 text-[11px] font-extrabold leading-tight ${theme.badgeText}`}>
+                <BellRing className={`w-3 h-3 shrink-0 ${theme.iconColor}`} />
+                <span className="truncate">{tag.tag_label}</span>
+              </div>
+              {tag.description && (
+                <span className={`text-[10px] font-medium leading-snug mt-0.5 line-clamp-1 opacity-90 ${theme.badgeText}`}>
+                  {tag.description}
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const renderMobileReminderTags = (app: VisaApplication) => {
+    const matchedTags = getAppRequirementTags(app);
+    if (matchedTags.length === 0) return null;
+
+    return (
+      <div className="space-y-1.5 pt-0.5">
+        {matchedTags.map((tag) => {
+          const theme = getRequirementTagTheme(tag.color_theme);
+          return (
+            <div
+              key={tag.id}
+              className={`px-3 py-2 rounded-xl border flex items-center gap-2 shadow-2xs ${theme.cardBg} ${theme.cardBorder}`}
+            >
+              <span
+                className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 ${theme.badgeBg} ${theme.badgeBorder} ${theme.iconColor}`}
+              >
+                <BellRing className="w-3.5 h-3.5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className={`text-xs font-extrabold ${theme.badgeText}`}>
+                    {tag.tag_label}
+                  </span>
+                  <span
+                    className={`text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded border ${theme.badgeBg} ${theme.badgeText} ${theme.badgeBorder}`}
+                  >
+                    Requirement Reminder
+                  </span>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
   const handleCopyPassport = async (e: React.MouseEvent, appId: number, passportNumber?: string) => {
     e.stopPropagation();
     e.preventDefault();
@@ -285,21 +380,50 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
     [applications]
   );
 
+  const reminderTaggedAppsCount = useMemo(
+    () =>
+      applications.filter((a) => {
+        if (a.status === 'Returned') return false;
+        return getMatchingRequirementTags(
+          {
+            country: a.country,
+            visa_type_id: localVisaTypeOverrides[a.id]?.id ?? a.visa_type_id,
+            visa_type_name: localVisaTypeOverrides[a.id]?.name ?? a.visa_type_name,
+          },
+          requirementTags,
+          visaTypes
+        ).length > 0;
+      }).length,
+    [applications, requirementTags, visaTypes, localVisaTypeOverrides]
+  );
+
   const filteredApps = useMemo(() => {
     let list = [...applications];
 
     const q = debouncedSearch.toLowerCase().trim();
     if (q) {
       const qClean = q.replace(/^#/, '');
-      list = list.filter(
-        (a) =>
+      list = list.filter((a) => {
+        const matchedTags = getMatchingRequirementTags(
+          {
+            country: a.country,
+            visa_type_id: localVisaTypeOverrides[a.id]?.id ?? a.visa_type_id,
+            visa_type_name: localVisaTypeOverrides[a.id]?.name ?? a.visa_type_name,
+          },
+          requirementTags,
+          visaTypes
+        );
+        return (
           (a.client_code && String(a.client_code).toLowerCase().includes(qClean)) ||
           (a.client_id && String(a.client_id) === qClean) ||
           (a.application_id && a.application_id.toLowerCase().includes(q)) ||
           (a.client_name && a.client_name.toLowerCase().includes(q)) ||
           (a.passport_number && a.passport_number.toLowerCase().includes(q)) ||
-          (a.visa_type_name && a.visa_type_name.toLowerCase().includes(q))
-      );
+          (a.country && a.country.toLowerCase().includes(q)) ||
+          (a.visa_type_name && a.visa_type_name.toLowerCase().includes(q)) ||
+          matchedTags.some((t) => t.tag_label.toLowerCase().includes(q))
+        );
+      });
     }
 
     if (selectedStatus === 'ACTIVE') {
@@ -307,6 +431,19 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
     } else if (selectedStatus === 'MISSING_DELIVERY_DATE') {
       list = list.filter(
         (a) => a.status === 'Online Review Completed' && (!a.delivery_date || !String(a.delivery_date).trim())
+      );
+    } else if (selectedStatus === 'HAS_REMINDER_TAG') {
+      list = list.filter(
+        (a) =>
+          getMatchingRequirementTags(
+            {
+              country: a.country,
+              visa_type_id: localVisaTypeOverrides[a.id]?.id ?? a.visa_type_id,
+              visa_type_name: localVisaTypeOverrides[a.id]?.name ?? a.visa_type_name,
+            },
+            requirementTags,
+            visaTypes
+          ).length > 0
       );
     } else if (selectedStatus !== 'ALL') {
       list = list.filter((a) => a.status === selectedStatus);
@@ -317,7 +454,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
     }
 
     return list;
-  }, [applications, debouncedSearch, selectedStatus, selectedVisaType]);
+  }, [applications, debouncedSearch, selectedStatus, selectedVisaType, requirementTags, visaTypes, localVisaTypeOverrides]);
 
   const totalItems = filteredApps.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage));
@@ -367,13 +504,32 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
           </p>
         </div>
 
-        <button
-          onClick={onOpenNewApplication}
-          className="px-4 py-2 bg-sky-700 hover:bg-sky-800 text-white rounded-lg text-xs sm:text-sm font-semibold shadow-xs flex items-center gap-1.5 transition active:scale-95 self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>New Application</span>
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          {onOpenSettingsTags && (
+            <button
+              type="button"
+              onClick={onOpenSettingsTags}
+              title="Configure Custom Reminder Tags in Settings"
+              className="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Tag className="w-3.5 h-3.5 text-amber-600" />
+              <span className="hidden sm:inline">Reminder Tags</span>
+              {requirementTags.filter((t) => Number(t.is_active) === 1).length > 0 && (
+                <span className="text-[10px] font-bold bg-amber-200/80 text-amber-950 px-1.5 py-0.2 rounded-full">
+                  {requirementTags.filter((t) => Number(t.is_active) === 1).length}
+                </span>
+              )}
+            </button>
+          )}
+
+          <button
+            onClick={onOpenNewApplication}
+            className="px-4 py-2 bg-sky-700 hover:bg-sky-800 text-white rounded-lg text-xs sm:text-sm font-semibold shadow-xs flex items-center gap-1.5 transition active:scale-95"
+          >
+            <Plus className="w-4 h-4" />
+            <span>New Application</span>
+          </button>
+        </div>
       </div>
 
       {actionError && (
@@ -502,6 +658,11 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
             className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none"
           >
             <option value="ACTIVE">Active (Excluding Returned)</option>
+            {reminderTaggedAppsCount > 0 && (
+              <option value="HAS_REMINDER_TAG">
+                🔔 Extra File Reminder Tags ({reminderTaggedAppsCount})
+              </option>
+            )}
             {missingDeliveryDateApps.length > 0 && (
               <option value="MISSING_DELIVERY_DATE">
                 ⚠ Missing Delivery Date ({missingDeliveryDateApps.length})
@@ -922,6 +1083,9 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                     );
                   })()}
 
+                  {/* Smart Custom Reminder Tags Banner on Mobile Card */}
+                  {renderMobileReminderTags(app)}
+
                   {/* Row 4: Action Buttons */}
                   <div className="flex items-center justify-between gap-2 pt-0.5">
                     <button
@@ -1090,9 +1254,10 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                         </div>
                       </td>
 
-                      {/* Visa Type */}
-                      <td className="py-3.5 px-4 font-medium text-slate-800">
+                      {/* Visa Type + Custom Reminder Tags */}
+                      <td className="py-3.5 px-4 font-medium text-slate-800 align-middle">
                         {renderVisaCategoryControl(app, false)}
+                        {renderDesktopReminderTags(app)}
                       </td>
 
                       {/* Status */}
