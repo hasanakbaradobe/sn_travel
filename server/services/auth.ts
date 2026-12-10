@@ -5,8 +5,6 @@
  */
 
 import crypto from 'crypto';
-import fs from 'fs';
-import path from 'path';
 
 function resolveJwtSecret(): string {
   const envSecret = (process.env.JWT_SECRET || '').trim();
@@ -14,30 +12,7 @@ function resolveJwtSecret(): string {
     return envSecret;
   }
 
-  // Avoid hardcoded secrets in source code: persist an auto-generated random key in data/.jwt-secret
-  // so local/dev restarts preserve active sessions without embedding a known key in git.
-  try {
-    const dataDir = path.resolve(process.cwd(), 'data');
-    const secretFile = path.join(dataDir, '.jwt-secret');
-    if (fs.existsSync(secretFile)) {
-      const stored = fs.readFileSync(secretFile, 'utf-8').trim();
-      if (stored.length >= 32) {
-        return stored;
-      }
-    }
-    if (!fs.existsSync(dataDir)) {
-      fs.mkdirSync(dataDir, { recursive: true });
-    }
-    const generated = crypto.randomBytes(48).toString('hex');
-    fs.writeFileSync(secretFile, generated, { encoding: 'utf-8', mode: 0o600 });
-    if (process.env.NODE_ENV === 'production') {
-      console.warn('[Security] JWT_SECRET env var is not set. Generated a local random signing key; please configure JWT_SECRET in your server environment variables.');
-    }
-    return generated;
-  } catch {
-    console.warn('[Security] JWT_SECRET env var is not set. Using an ephemeral random signing key for this process.');
-    return crypto.randomBytes(48).toString('hex');
-  }
+  return crypto.randomBytes(48).toString('hex');
 }
 
 const JWT_SECRET = resolveJwtSecret();

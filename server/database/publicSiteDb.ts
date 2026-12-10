@@ -468,14 +468,32 @@ export function sanitizePublicUrl(rawUrl: unknown): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) return '';
 
+  // Strip ASCII control characters and whitespace for scheme inspection
+  // eslint-disable-next-line no-control-regex
+  const normalized = trimmed.replace(/[\x00-\x20\x7f]/g, '');
+  const lower = normalized.toLowerCase();
+
   // Reject dangerous executable URI schemes
-  const lower = trimmed.toLowerCase().replace(/\s+/g, '');
   if (
     lower.startsWith('javascript:') ||
     lower.startsWith('vbscript:') ||
     lower.startsWith('data:text/html') ||
     lower.startsWith('data:application/')
   ) {
+    return '';
+  }
+
+  // Enforce explicit allowlist of safe schemes or relative paths
+  const isAllowedScheme =
+    lower.startsWith('https://') ||
+    lower.startsWith('http://') ||
+    (lower.startsWith('/') && !lower.startsWith('//')) ||
+    lower.startsWith('#') ||
+    lower.startsWith('mailto:') ||
+    lower.startsWith('tel:') ||
+    /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(lower);
+
+  if (!isAllowedScheme) {
     return '';
   }
 
@@ -3116,7 +3134,20 @@ export const publicSiteDb = {
 
     // 3. Trigger Netlify Build Hook if configured
     const buildHookUrl = (process.env.NETLIFY_BUILD_HOOK_URL || '').trim();
-    const buildHookConfigured = Boolean(buildHookUrl && buildHookUrl.startsWith('https://'));
+    let buildHookConfigured = false;
+    if (buildHookUrl && buildHookUrl.startsWith('https://')) {
+      try {
+        const parsedHook = new URL(buildHookUrl);
+        const host = parsedHook.hostname.toLowerCase();
+        buildHookConfigured =
+          parsedHook.protocol === 'https:' &&
+          !parsedHook.username &&
+          !parsedHook.password &&
+          (host === 'api.netlify.com' || host.endsWith('.netlify.com') || host.endsWith('.netlify.app'));
+      } catch {
+        buildHookConfigured = false;
+      }
+    }
 
     let buildHookTriggered = 0;
     let buildHookHttpStatus: number | null = null;

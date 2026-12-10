@@ -118,19 +118,17 @@ class ApiService {
   private authErrorListeners: Array<() => void> = [];
 
   constructor() {
-    this.token = safeReadStorage('sn_token');
+    // Purge any legacy raw JWT token from browser storage; session auth relies on HttpOnly cookie + in-memory token
+    safeRemoveStorage('sn_token');
     const savedUser = safeReadStorage('sn_user');
-    if (savedUser && this.token) {
+    if (savedUser) {
       try {
         this.currentUser = JSON.parse(savedUser);
-        // Mirror back into both storages so refreshes always find it
-        safeWriteStorage('sn_token', this.token);
         safeWriteStorage('sn_user', savedUser);
       } catch {
         this.currentUser = null;
         this.token = null;
         safeRemoveStorage('sn_user');
-        safeRemoveStorage('sn_token');
       }
     } else {
       this.currentUser = null;
@@ -230,20 +228,19 @@ class ApiService {
     const prevUserId = this.currentUser?.id;
     this.currentUser = user;
     this.clearCache();
+    safeRemoveStorage('sn_token');
     if (user && token) {
       if (prevUserId && prevUserId !== user.id) {
         this.clearCachedBootstrap();
       }
       this.token = token;
       safeWriteStorage('sn_user', JSON.stringify(user));
-      safeWriteStorage('sn_token', token);
     } else if (user) {
       safeWriteStorage('sn_user', JSON.stringify(user));
     } else {
       this.token = null;
       this.clearCachedBootstrap();
       safeRemoveStorage('sn_user');
-      safeRemoveStorage('sn_token');
     }
   }
 
@@ -251,6 +248,7 @@ class ApiService {
     const headers: Record<string, string> = {
       'Accept': 'application/json',
       'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
       'Cache-Control': 'no-cache, no-store, must-revalidate',
       'Pragma': 'no-cache',
       'Expires': '0',
@@ -419,7 +417,6 @@ class ApiService {
     this.currentUser = res.user;
     if (res.token && !this.token) {
       this.token = res.token;
-      safeWriteStorage('sn_token', res.token);
     }
     safeWriteStorage('sn_user', JSON.stringify(res.user));
     return res.user;

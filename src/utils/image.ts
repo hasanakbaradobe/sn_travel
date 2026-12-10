@@ -111,7 +111,7 @@ export function getGoogleDriveCandidateUrls(
   if (!trimmed) return [];
 
   // Data URL (e.g. uploaded file base64)
-  if (trimmed.startsWith('data:image/')) {
+  if (/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(trimmed)) {
     return [trimmed];
   }
 
@@ -159,7 +159,22 @@ export function getGoogleDriveCandidateUrls(
     ];
   }
 
-  return [trimmed];
+  return [];
+}
+
+export function getSafeExternalHref(url: string | null | undefined): string | null {
+  if (!url || typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 export function getGoogleDriveDirectImageUrl(url: string | null | undefined): string | null {
@@ -171,3 +186,4 @@ export function isGoogleDriveLink(url: string | null | undefined): boolean {
   if (!url) return false;
   return /drive\.google\.com|googleusercontent\.com/i.test(url);
 }
+

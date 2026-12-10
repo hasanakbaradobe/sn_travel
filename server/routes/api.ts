@@ -19,7 +19,9 @@ import {
   createSseTicket,
   consumeSseTicket,
 } from '../services/auth.ts';
+import dns from 'dns';
 import fs from 'fs';
+import net from 'net';
 import path from 'path';
 import { publicSiteExportRouter, publicSiteAdminRouter } from './publicSiteRoutes.ts';
 
@@ -28,8 +30,57 @@ export const apiRouter = Router();
 // --------------------------------------------------------------------------
 // SSRF & Redirect-Safe External URL Validator
 // Blocks loopback, RFC1918 private IPs, link-local metadata, IPv6 private ranges,
-// and validates every HTTP redirect hop manually.
+// IPv4-mapped IPv6 addresses, octal/hex IP encodings, and validates DNS resolution
+// and every HTTP redirect hop manually.
 // --------------------------------------------------------------------------
+export function isSafeIpAddress(rawIp: string): boolean {
+  const ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!ip) return false;
+
+  // Block any IPv4-mapped or IPv4-compatible IPv6 address (e.g., ::ffff:127.0.0.1 or ::ffff:7f00:1)
+  if (ip.startsWith('::ffff:') || ip === '::1' || ip === '::' || ip === '0:0:0:0:0:0:0:1' || ip === '0:0:0:0:0:0:0:0') {
+    return false;
+  }
+
+  if (net.isIPv6(ip)) {
+    if (
+      /^fe[89ab][0-9a-f]:/i.test(ip) || // fe80::/10 link-local
+      /^fc[0-9a-f]{2}:/i.test(ip) ||    // fc00::/7 unique local
+      /^fd[0-9a-f]{2}:/i.test(ip) ||    // fd00::/8 unique local
+      /^ff[0-9a-f]{2}:/i.test(ip) ||    // multicast
+      /^2001:db8:/i.test(ip) ||         // documentation
+      /^100::/i.test(ip)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  if (net.isIPv4(ip)) {
+    const parts = ip.split('.').map((p) => Number(p));
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
+      return false;
+    }
+    const [a, b] = parts;
+    if (
+      a === 0 ||                                // 0.0.0.0/8
+      a === 10 ||                               // 10.0.0.0/8
+      a === 127 ||                              // 127.0.0.0/8 loopback
+      (a === 169 && b === 254) ||               // 169.254.0.0/16 link-local / cloud metadata
+      (a === 172 && b >= 16 && b <= 31) ||      // 172.16.0.0/12 private
+      (a === 192 && b === 168) ||               // 192.168.0.0/16 private
+      (a === 100 && b >= 64 && b <= 127) ||     // 100.64.0.0/10 CGNAT
+      (a === 198 && (b === 18 || b === 19)) ||  // 198.18.0.0/15 benchmarking
+      a >= 224                                  // Multicast & reserved
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  return false;
+}
+
 export function isSafeExternalUrl(input: string | URL): boolean {
   try {
     const parsed = typeof input === 'string' ? new URL(input) : input;
@@ -39,7 +90,7 @@ export function isSafeExternalUrl(input: string | URL): boolean {
     if (parsed.username || parsed.password) {
       return false;
     }
-    const rawHost = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    const rawHost = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
     if (!rawHost) return false;
 
     if (
@@ -51,44 +102,54 @@ export function isSafeExternalUrl(input: string | URL): boolean {
       rawHost === 'metadata' ||
       rawHost.endsWith('.internal') ||
       rawHost.endsWith('.local') ||
-      rawHost.endsWith('.localhost')
+      rawHost.endsWith('.localhost') ||
+      rawHost.endsWith('.nip.io') ||
+      rawHost.endsWith('.sslip.io') ||
+      rawHost.endsWith('.xip.io')
     ) {
       return false;
     }
 
-    // Block IPv6 loopback, link-local, unique-local, and IPv4-mapped private addresses
-    if (
-      rawHost.includes(':') &&
-      (/^::1$/.test(rawHost) ||
-        /^fe80:/i.test(rawHost) ||
-        /^fc00:/i.test(rawHost) ||
-        /^fd[0-9a-f]{2}:/i.test(rawHost) ||
-        /^::ffff:(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|0\.)/i.test(rawHost))
-    ) {
-      return false;
+    // Block any IPv6 literal that is private/loopback/mapped
+    if (rawHost.includes(':')) {
+      return isSafeIpAddress(rawHost);
     }
 
-    // Block numeric integer or hex IP encodings (e.g. 2130706433 or 0x7f000001)
+    // Block single-integer, hex, or octal dotted IPv4 notations (e.g. 2130706433, 0x7f000001, 0177.0.0.1)
     if (/^(0x[0-9a-f]+|\d+)$/i.test(rawHost)) {
       return false;
     }
-
-    // Block private/reserved IPv4 ranges
-    if (
-      /^127\./.test(rawHost) ||
-      /^10\./.test(rawHost) ||
-      /^192\.168\./.test(rawHost) ||
-      /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(rawHost) ||
-      /^169\.254\./.test(rawHost) ||
-      /^0\./.test(rawHost) ||
-      /^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(rawHost)
-    ) {
-      return false;
+    if (/^[0-9.x]+$/i.test(rawHost)) {
+      const octets = rawHost.split('.');
+      if (octets.some((o) => /^0\d+$/.test(o) || /^0x/i.test(o))) {
+        return false;
+      }
+      return isSafeIpAddress(rawHost);
     }
 
     return true;
   } catch {
     return false;
+  }
+}
+
+async function assertSafeResolvedHostname(targetUrl: string): Promise<void> {
+  const parsed = new URL(targetUrl);
+  const rawHost = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (net.isIP(rawHost)) {
+    if (!isSafeIpAddress(rawHost)) {
+      throw new Error('Blocked unsafe IP destination');
+    }
+    return;
+  }
+  const records = await dns.promises.lookup(rawHost, { all: true });
+  if (!records || records.length === 0) {
+    throw new Error('Unable to resolve external hostname');
+  }
+  for (const rec of records) {
+    if (!isSafeIpAddress(rec.address)) {
+      throw new Error('External hostname resolved to a restricted internal IP address');
+    }
   }
 }
 
@@ -103,6 +164,7 @@ export async function fetchSafeExternal(
     if (!isSafeExternalUrl(currentUrl)) {
       throw new Error('Blocked unsafe external URL destination');
     }
+    await assertSafeResolvedHostname(currentUrl);
 
     const response = await fetch(currentUrl, {
       ...fetchOpts,
@@ -205,7 +267,7 @@ function buildAuthCookie(req: Request, value: string, maxAgeSeconds: number): st
     req.secure ||
     String(req.headers['x-forwarded-proto'] || '').toLowerCase().includes('https');
   const base = `sn_auth_token=${encodeURIComponent(value)}; Path=/; HttpOnly; Max-Age=${maxAgeSeconds}`;
-  return isSecure ? `${base}; SameSite=None; Secure` : `${base}; SameSite=Lax`;
+  return isSecure ? `${base}; SameSite=None; Secure; Partitioned` : `${base}; SameSite=Lax`;
 }
 
 function parsePositiveId(raw: unknown): number | null {
@@ -371,9 +433,38 @@ function getCurrentUser(req: Request) {
   return user;
 }
 
+function isCookieRequestCsrfSafe(req: Request): boolean {
+  const method = req.method.toUpperCase();
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    return true;
+  }
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    return true;
+  }
+  const xRequestedWith = req.headers['x-requested-with'];
+  if (typeof xRequestedWith === 'string' && xRequestedWith.trim().length > 0) {
+    return true;
+  }
+  const originHeader = req.headers.origin;
+  const hostHeader = (req.headers['x-forwarded-host'] as string) || req.headers.host || '';
+  if (originHeader && hostHeader) {
+    try {
+      const originHost = new URL(originHeader).host.toLowerCase();
+      const expectedHost = String(hostHeader).split(',')[0].trim().toLowerCase();
+      if (originHost === expectedHost) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 /**
  * Middleware: Requires a valid, active authenticated user session.
- * Rejects unauthenticated requests with 401 Unauthorized.
+ * Rejects unauthenticated requests with 401 Unauthorized and enforces CSRF checks on cookie-authenticated mutations.
  */
 function requireAuth(req: Request, res: Response, next: NextFunction) {
   if (req.path === '/proxy-image') {
@@ -383,6 +474,11 @@ function requireAuth(req: Request, res: Response, next: NextFunction) {
   if (!user) {
     return res.status(401).json({
       error: 'Authentication required. Your session may have expired. Please sign in.',
+    });
+  }
+  if (!isCookieRequestCsrfSafe(req)) {
+    return res.status(403).json({
+      error: 'Cross-site request blocked by security policy.',
     });
   }
   (req as any).user = user;
@@ -1093,6 +1189,18 @@ apiRouter.put('/comments/:id', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Invalid comment ID' });
   }
 
+  const existing = dbService.getCommentById(id);
+  if (!existing) {
+    return res.status(404).json({ error: 'Comment not found' });
+  }
+  const isOwnerOrAdmin =
+    Number(existing.user_id) === Number(currentUser.id) ||
+    currentUser.role === 'super_admin' ||
+    currentUser.role === 'admin';
+  if (!isOwnerOrAdmin) {
+    return res.status(403).json({ error: 'You can only edit your own internal notes.' });
+  }
+
   const rawMessage = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
   if (!rawMessage) {
     return res.status(400).json({ error: 'Comment message is required' });
@@ -1117,6 +1225,18 @@ apiRouter.delete('/comments/:id', async (req: Request, res: Response) => {
   const id = parsePositiveId(req.params.id);
   if (!id) {
     return res.status(400).json({ error: 'Invalid comment ID' });
+  }
+
+  const existing = dbService.getCommentById(id);
+  if (!existing) {
+    return res.status(404).json({ error: 'Comment not found' });
+  }
+  const isOwnerOrAdmin =
+    Number(existing.user_id) === Number(currentUser.id) ||
+    currentUser.role === 'super_admin' ||
+    currentUser.role === 'admin';
+  if (!isOwnerOrAdmin) {
+    return res.status(403).json({ error: 'You can only delete your own internal notes.' });
   }
 
   const deleted = await dbService.deleteComment(id, currentUser.id);
@@ -1330,7 +1450,7 @@ apiRouter.get('/requirement-tags', (req: Request, res: Response) => {
   return res.json(list);
 });
 
-apiRouter.post('/requirement-tags', async (req: Request, res: Response) => {
+apiRouter.post('/requirement-tags', requireAdminOrSuperAdmin, async (req: Request, res: Response) => {
   const currentUser = (req as any).user;
   const { tag_label, description, countries, visa_type_ids, visa_keywords, color_theme, is_active } = req.body || {};
 
@@ -1357,7 +1477,7 @@ apiRouter.post('/requirement-tags', async (req: Request, res: Response) => {
   return res.status(201).json(tag);
 });
 
-apiRouter.put('/requirement-tags/:id', async (req: Request, res: Response) => {
+apiRouter.put('/requirement-tags/:id', requireAdminOrSuperAdmin, async (req: Request, res: Response) => {
   const currentUser = (req as any).user;
   const id = parsePositiveId(req.params.id);
   if (!id) {
@@ -1389,7 +1509,7 @@ apiRouter.put('/requirement-tags/:id', async (req: Request, res: Response) => {
   return res.json(updated);
 });
 
-apiRouter.delete('/requirement-tags/:id', async (req: Request, res: Response) => {
+apiRouter.delete('/requirement-tags/:id', requireAdminOrSuperAdmin, async (req: Request, res: Response) => {
   const currentUser = (req as any).user;
   const id = parsePositiveId(req.params.id);
   if (!id) {
@@ -1665,7 +1785,9 @@ apiRouter.get('/activity', (req: Request, res: Response) => {
 // Database Status & SQL Backup / Restore Engine
 // --------------------------------------------------------------------------
 apiRouter.get('/db/status', async (req: Request, res: Response) => {
-  const force = req.query.force === 'true';
+  const currentUser = (req as any).user;
+  const isAdmin = currentUser?.role === 'super_admin' || currentUser?.role === 'admin';
+  const force = req.query.force === 'true' && isAdmin;
   if (force) {
     await dbService.syncFromMySQL(true);
   } else {
@@ -1675,7 +1797,7 @@ apiRouter.get('/db/status', async (req: Request, res: Response) => {
   return res.json(status);
 });
 
-apiRouter.post('/db/sync', async (_req: Request, res: Response) => {
+apiRouter.post('/db/sync', requireAdminOrSuperAdmin, async (_req: Request, res: Response) => {
   try {
     const status = await dbService.syncFromMySQL(true);
     return res.json({

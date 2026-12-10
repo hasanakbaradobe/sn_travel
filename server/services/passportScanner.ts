@@ -13,6 +13,7 @@
 import sharp, { type Sharp } from 'sharp';
 import Tesseract, { PSM } from 'tesseract.js';
 import { parse as parseMrzWithLib } from 'mrz';
+import { fetchSafeExternal } from '../routes/api.ts';
 
 export interface ScannedPassportResult {
   fullName: string;
@@ -2480,11 +2481,22 @@ export async function scanPassportDocument(
       base64Data = imageData.substring(commaIndex + 1);
     }
   } else if (imageData.startsWith('http://') || imageData.startsWith('https://')) {
-    const fetched = await fetch(imageData);
+    const fetched = await fetchSafeExternal(imageData, { timeoutMs: 6000, maxRedirects: 3 });
     if (!fetched.ok) throw new Error(`Failed to load image from URL: ${fetched.statusText}`);
+    const contentLength = Number(fetched.headers.get('content-length') || 0);
+    if (contentLength > 15 * 1024 * 1024) {
+      throw new Error('Remote passport image exceeds the 15MB size limit.');
+    }
+    const remoteType = (fetched.headers.get('content-type') || '').toLowerCase();
+    if (!remoteType.startsWith('image/') && !remoteType.includes('octet-stream')) {
+      throw new Error('Remote URL did not return a valid image content-type.');
+    }
     const arrayBuf = await fetched.arrayBuffer();
+    if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > 15 * 1024 * 1024) {
+      throw new Error('Remote passport image buffer is empty or exceeds 15MB.');
+    }
     base64Data = Buffer.from(arrayBuf).toString('base64');
-    detectedMimeType = fetched.headers.get('content-type') || 'image/jpeg';
+    detectedMimeType = remoteType.startsWith('image/') ? remoteType.split(';')[0].trim() : 'image/jpeg';
     fullDataUrl = `data:${detectedMimeType};base64,${base64Data}`;
   }
 

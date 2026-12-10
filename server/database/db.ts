@@ -8,6 +8,28 @@
 import mysql from 'mysql2/promise';
 import fs from 'fs';
 import path from 'path';
+import { hashPassword } from '../services/auth.ts';
+
+function sanitizeSafeClientUrl(rawUrl: string | null | undefined, allowDataImage = false): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  // Strip ASCII control characters before scheme check
+  // eslint-disable-next-line no-control-regex
+  const cleaned = trimmed.replace(/[\x00-\x20\x7f]/g, '');
+  if (allowDataImage && /^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/=\s]+$/i.test(cleaned)) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return trimmed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 // Environment variables
 const DB_HOST = process.env.DB_HOST;
@@ -850,7 +872,7 @@ function getInitialData(): StoreData {
         id: 1,
         name: 'Sarah Nadeem (Managing Director)',
         email: 'admin@sn-travelsagency.com',
-        password_hash: 'admin123456',
+        password_hash: hashPassword('admin123456'),
         role: 'super_admin',
         is_active: 1,
         created_at: now,
@@ -859,7 +881,7 @@ function getInitialData(): StoreData {
         id: 2,
         name: 'Farhan Qureshi (Senior Visa Officer)',
         email: 'staff@sn-travelsagency.com',
-        password_hash: 'staff123456',
+        password_hash: hashPassword('staff123456'),
         role: 'staff',
         is_active: 1,
         created_at: now,
@@ -868,7 +890,7 @@ function getInitialData(): StoreData {
         id: 3,
         name: 'Lin Chen (China Desk Specialist)',
         email: 'lin.chen@sn-travelsagency.com',
-        password_hash: 'staff123456',
+        password_hash: hashPassword('staff123456'),
         role: 'staff',
         is_active: 1,
         created_at: now,
@@ -2600,8 +2622,8 @@ export const dbService = {
       address: data.address?.trim() || null,
       occupation: data.occupation?.trim() || null,
       notes: data.notes?.trim() || null,
-      google_drive_url: data.google_drive_url?.trim() || null,
-      photo_url: data.photo_url?.trim() || null,
+      google_drive_url: sanitizeSafeClientUrl(data.google_drive_url, false),
+      photo_url: sanitizeSafeClientUrl(data.photo_url, true),
       created_at: now,
       updated_at: now,
     };
@@ -2686,8 +2708,8 @@ export const dbService = {
     if (data.address !== undefined) client.address = data.address ? data.address.trim() : null;
     if (data.occupation !== undefined) client.occupation = data.occupation ? data.occupation.trim() : null;
     if (data.notes !== undefined) client.notes = data.notes ? data.notes.trim() : null;
-    if (data.google_drive_url !== undefined) client.google_drive_url = data.google_drive_url ? data.google_drive_url.trim() : null;
-    if (data.photo_url !== undefined) client.photo_url = data.photo_url ? data.photo_url.trim() : null;
+    if (data.google_drive_url !== undefined) client.google_drive_url = sanitizeSafeClientUrl(data.google_drive_url, false);
+    if (data.photo_url !== undefined) client.photo_url = sanitizeSafeClientUrl(data.photo_url, true);
     client.updated_at = new Date().toISOString();
 
     const upsertRows: Array<[number, number, string]> = [];

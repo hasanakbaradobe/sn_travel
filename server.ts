@@ -29,7 +29,6 @@ app.use(compression({
 // Security Headers & Request Hygiene
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('X-XSS-Protection', '1; mode=block');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   next();
@@ -90,7 +89,10 @@ app.use((req, res, next) => {
 });
 
 // SPA wildcard fallback
-app.get('*', (_req, res) => {
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    return next();
+  }
   const currentDistPath = getDistPath();
   if (currentDistPath) {
     const indexPath = path.join(currentDistPath, 'index.html');

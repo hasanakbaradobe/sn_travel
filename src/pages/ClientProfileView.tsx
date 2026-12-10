@@ -3076,13 +3076,19 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
             ) : (
               client.comments.map((comm) => {
                 const isEditing = editingCommentId === comm.id;
+                const currentUser = api.getCurrentUser();
+                const canModifyComment =
+                  Boolean(currentUser) &&
+                  (Number(comm.user_id) === Number(currentUser?.id) ||
+                    currentUser?.role === 'super_admin' ||
+                    currentUser?.role === 'admin');
                 return (
                   <div key={comm.id} className="py-3 first:pt-0 last:pb-0">
                     <div className="flex items-center justify-between gap-2 text-xs text-slate-400 mb-1.5">
                       <span className="font-semibold text-slate-800">{comm.user_name}</span>
                       <div className="flex items-center gap-2 shrink-0">
                         <span>{new Date(comm.created_at).toLocaleString()}</span>
-                        {!isEditing && (
+                        {!isEditing && canModifyComment && (
                           <div className="flex items-center gap-1 ml-1">
                             <button
                               type="button"
