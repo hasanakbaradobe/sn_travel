@@ -3231,7 +3231,10 @@ export const dbService = {
       }
     }
 
-    if (data.visa_type_id !== undefined) app.visa_type_id = data.visa_type_id;
+    const oldVisaTypeId = app.visa_type_id;
+    if (data.visa_type_id !== undefined && Number(data.visa_type_id) > 0) {
+      app.visa_type_id = Number(data.visa_type_id);
+    }
     if (data.assigned_user_id !== undefined) app.assigned_user_id = data.assigned_user_id;
     if (data.notes !== undefined) app.notes = data.notes;
 
@@ -3240,6 +3243,7 @@ export const dbService = {
       app.delivery_date = data.delivery_date;
     }
 
+    const visaTypeChanged = data.visa_type_id !== undefined && Number(app.visa_type_id) !== Number(oldVisaTypeId);
     const statusChanged = data.status !== undefined && data.status !== oldStatus;
     const deliveryDateChanged = data.delivery_date !== undefined && app.delivery_date !== oldDeliveryDate;
 
@@ -3318,8 +3322,20 @@ export const dbService = {
       );
     });
 
-    this.logActivity(userId, 'UPDATE_APPLICATION', 'APPLICATION', id, `Updated application ${app.application_id}`);
-    return app;
+    if (visaTypeChanged) {
+      const oldVtName = store.visa_types.find(v => Number(v.id) === Number(oldVisaTypeId))?.name || `Type #${oldVisaTypeId}`;
+      const newVtName = store.visa_types.find(v => Number(v.id) === Number(app.visa_type_id))?.name || `Type #${app.visa_type_id}`;
+      this.logActivity(
+        userId,
+        'UPDATE_APPLICATION',
+        'APPLICATION',
+        id,
+        `Changed visa type for ${app.application_id} (${clientName}) from "${oldVtName}" to "${newVtName}"`
+      );
+    } else {
+      this.logActivity(userId, 'UPDATE_APPLICATION', 'APPLICATION', id, `Updated application ${app.application_id}`);
+    }
+    return this.getApplicationById(id) || app;
   },
 
   async syncUpcomingTask(app: VisaApplication, clientName: string, userId: number) {

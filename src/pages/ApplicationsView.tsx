@@ -19,6 +19,8 @@ import {
   FolderOpen,
   Loader2,
   Plane,
+  Pencil,
+  X,
 } from 'lucide-react';
 import { VisaApplication, ALL_APPLICATION_STATUSES, VisaType } from '../types';
 import { STATUS_CONFIG } from '../utils/status';
@@ -75,6 +77,141 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
   const [driveUrlInput, setDriveUrlInput] = useState<string>('');
   const [savingDrive, setSavingDrive] = useState<boolean>(false);
   const [driveUrlError, setDriveUrlError] = useState<string | null>(null);
+
+  // Inline Visa Type editing state
+  const [editingVisaTypeAppId, setEditingVisaTypeAppId] = useState<number | null>(null);
+  const [savingVisaTypeAppId, setSavingVisaTypeAppId] = useState<number | null>(null);
+  const [savedVisaTypeAppId, setSavedVisaTypeAppId] = useState<number | null>(null);
+  const [localVisaTypeOverrides, setLocalVisaTypeOverrides] = useState<
+    Record<number, { id: number; name: string }>
+  >({});
+
+  useEffect(() => {
+    setLocalVisaTypeOverrides({});
+  }, [applications]);
+
+  const handleQuickUpdateVisaType = async (app: VisaApplication, newVisaTypeId: number) => {
+    const currentVtId = localVisaTypeOverrides[app.id]?.id ?? app.visa_type_id;
+    const targetVt = visaTypes.find((v) => Number(v.id) === Number(newVisaTypeId));
+    setEditingVisaTypeAppId(null);
+
+    if (!targetVt || Number(targetVt.id) === Number(currentVtId)) {
+      return;
+    }
+
+    // Optimistic UI update
+    setLocalVisaTypeOverrides((prev) => ({
+      ...prev,
+      [app.id]: { id: targetVt.id, name: targetVt.name },
+    }));
+    setSavingVisaTypeAppId(app.id);
+    setActionError(null);
+
+    try {
+      await api.updateApplication(app.id, { visa_type_id: targetVt.id });
+      setSavedVisaTypeAppId(app.id);
+      setTimeout(() => {
+        setSavedVisaTypeAppId((prev) => (prev === app.id ? null : prev));
+      }, 1800);
+      if (onRefreshData) onRefreshData();
+    } catch (err: any) {
+      console.error('Failed to update visa type', err);
+      setActionError(err.message || 'Failed to update visa category.');
+      setLocalVisaTypeOverrides((prev) => {
+        const next = { ...prev };
+        delete next[app.id];
+        return next;
+      });
+    } finally {
+      setSavingVisaTypeAppId(null);
+    }
+  };
+
+  const renderVisaCategoryControl = (app: VisaApplication, isCompact = false) => {
+    const effectiveVtId = localVisaTypeOverrides[app.id]?.id ?? app.visa_type_id;
+    const effectiveVtName =
+      localVisaTypeOverrides[app.id]?.name ??
+      app.visa_type_name ??
+      visaTypes.find((v) => Number(v.id) === Number(effectiveVtId))?.name ??
+      'China Visa';
+    const isEditing = editingVisaTypeAppId === app.id;
+    const isSaving = savingVisaTypeAppId === app.id;
+    const isJustSaved = savedVisaTypeAppId === app.id;
+
+    if (isEditing && visaTypes.length > 0) {
+      return (
+        <div
+          className="inline-flex items-center gap-1.5"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <select
+            autoFocus
+            value={String(effectiveVtId)}
+            onChange={(e) => handleQuickUpdateVisaType(app, Number(e.target.value))}
+            onBlur={() => setEditingVisaTypeAppId((prev) => (prev === app.id ? null : prev))}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setEditingVisaTypeAppId(null);
+              }
+            }}
+            aria-label="Change Visa Category"
+            className="px-2.5 py-1 bg-white border-2 border-sky-500 rounded-lg text-xs font-semibold text-slate-900 shadow-xs focus:outline-none focus:ring-2 focus:ring-sky-500/20 cursor-pointer"
+          >
+            {visaTypes.map((vt) => (
+              <option key={vt.id} value={String(vt.id)}>
+                {vt.name}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setEditingVisaTypeAppId(null);
+            }}
+            title="Cancel"
+            className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <button
+        type="button"
+        disabled={isSaving}
+        onClick={(e) => {
+          e.stopPropagation();
+          setEditingVisaTypeAppId(app.id);
+        }}
+        title="Click to edit / change Visa Category"
+        className={`group/vt inline-flex items-center gap-1.5 rounded-lg border transition text-left cursor-pointer ${
+          isCompact
+            ? 'px-2 py-0.5 mt-0.5 text-xs font-semibold bg-white hover:bg-sky-50 border-slate-200 hover:border-sky-300 text-slate-800 hover:text-sky-900'
+            : 'px-2.5 py-1 text-xs font-semibold bg-slate-50/80 hover:bg-sky-50 border-transparent hover:border-sky-200 text-slate-800 hover:text-sky-900'
+        }`}
+      >
+        <span className="truncate">{effectiveVtName}</span>
+        {isSaving ? (
+          <Loader2 className="w-3 h-3 text-sky-600 animate-spin shrink-0" />
+        ) : isJustSaved ? (
+          <Check className="w-3 h-3 text-emerald-600 shrink-0" />
+        ) : (
+          <Pencil
+            className={`w-3 h-3 shrink-0 transition ${
+              isCompact
+                ? 'text-slate-400 group-hover/vt:text-sky-600'
+                : 'text-slate-400 opacity-60 group-hover:opacity-100 group-hover/vt:text-sky-600'
+            }`}
+          />
+        )}
+      </button>
+    );
+  };
 
   const handleCopyPassport = async (e: React.MouseEvent, appId: number, passportNumber?: string) => {
     e.stopPropagation();
@@ -618,9 +755,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                               <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
                                 Visa Category
                               </span>
-                              <span className="font-semibold text-slate-800 truncate block mt-0.5">
-                                {app.visa_type_name || 'China Visa'}
-                              </span>
+                              {renderVisaCategoryControl(app, true)}
                             </div>
                             <span className="font-mono text-[11px] font-semibold text-slate-500 bg-white/90 px-2 py-0.5 rounded-md border border-rose-200/60 shrink-0">
                               {app.application_id}
@@ -674,9 +809,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                               <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
                                 Visa Category
                               </span>
-                              <span className="font-semibold text-slate-800 truncate block mt-0.5">
-                                {app.visa_type_name || 'China Visa'}
-                              </span>
+                              {renderVisaCategoryControl(app, true)}
                             </div>
                             <span className="font-mono text-[11px] font-semibold text-slate-500 bg-white/90 px-2 py-0.5 rounded-md border border-sky-200/70 shrink-0">
                               {app.application_id}
@@ -760,9 +893,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                           <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
                             Visa Category
                           </span>
-                          <span className="font-semibold text-slate-800 truncate block mt-0.5">
-                            {app.visa_type_name || 'China Visa'}
-                          </span>
+                          {renderVisaCategoryControl(app, true)}
                         </div>
                         <div>
                           <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
@@ -961,7 +1092,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
 
                       {/* Visa Type */}
                       <td className="py-3.5 px-4 font-medium text-slate-800">
-                        {app.visa_type_name}
+                        {renderVisaCategoryControl(app, false)}
                       </td>
 
                       {/* Status */}

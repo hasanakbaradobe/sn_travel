@@ -9,9 +9,10 @@ import {
   AlertTriangle,
   Sparkles,
   Plane,
+  FileCheck2,
 } from 'lucide-react';
 import { api } from '../services/api';
-import { ApplicationStatus, ALL_APPLICATION_STATUSES, VisaApplication } from '../types';
+import { ApplicationStatus, ALL_APPLICATION_STATUSES, VisaApplication, VisaType } from '../types';
 import { STATUS_CONFIG } from '../utils/status';
 import {
   parseFlightSchedule,
@@ -23,6 +24,7 @@ interface ApplicationStatusModalProps {
   isOpen: boolean;
   onClose: () => void;
   application: VisaApplication | null;
+  visaTypes?: VisaType[];
   onStatusUpdated: (updatedApp?: VisaApplication) => void;
 }
 
@@ -30,9 +32,12 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
   isOpen,
   onClose,
   application,
+  visaTypes: propVisaTypes,
   onStatusUpdated,
 }) => {
   const [currentStatus, setCurrentStatus] = useState<ApplicationStatus>('Upcoming');
+  const [selectedVisaTypeId, setSelectedVisaTypeId] = useState<number>(0);
+  const [availableVisaTypes, setAvailableVisaTypes] = useState<VisaType[]>(propVisaTypes || []);
   const [deliveryDate, setDeliveryDate] = useState<string>('');
   const [flightDepartureDate, setFlightDepartureDate] = useState<string>('');
   const [flightDepartureTime, setFlightDepartureTime] = useState<string>('');
@@ -42,6 +47,14 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showReturnedWarning, setShowReturnedWarning] = useState(false);
+
+  useEffect(() => {
+    if (propVisaTypes && propVisaTypes.length > 0) {
+      setAvailableVisaTypes(propVisaTypes);
+    } else if (isOpen && availableVisaTypes.length === 0) {
+      api.getVisaTypes().then(setAvailableVisaTypes).catch(() => {});
+    }
+  }, [propVisaTypes, isOpen]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -56,6 +69,7 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
   useEffect(() => {
     if (application && isOpen) {
       setCurrentStatus(application.status);
+      setSelectedVisaTypeId(application.visa_type_id);
       const parsedFlight = parseFlightSchedule(
         application.notes,
         application.status === 'Upcoming' ? application.delivery_date : null
@@ -123,12 +137,18 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
             })
           : stripFlightScheduleTags(notes).trim();
 
-      const updatedApp = await api.updateApplicationStatus(
+      let updatedApp = await api.updateApplicationStatus(
         application.id,
         currentStatus,
         effectiveDeliveryDate,
         finalNotes
       );
+
+      if (selectedVisaTypeId && Number(selectedVisaTypeId) !== Number(application.visa_type_id)) {
+        updatedApp = await api.updateApplication(application.id, {
+          visa_type_id: Number(selectedVisaTypeId),
+        });
+      }
 
       onStatusUpdated(updatedApp);
       onClose();
@@ -161,7 +181,7 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
         <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
           <div>
             <div className="text-xs text-sky-400 font-mono font-medium">{application.application_id}</div>
-            <h2 className="font-bold text-base">Update Application Status</h2>
+            <h2 className="font-bold text-base">Update Application Status &amp; Visa Type</h2>
           </div>
           <button onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">
             <X className="w-5 h-5" />
@@ -173,6 +193,27 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
             <div className="p-3 bg-red-50 text-red-700 text-xs rounded-lg flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
+            </div>
+          )}
+
+          {/* Visa Category / Type Selector */}
+          {availableVisaTypes.length > 0 && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5 flex items-center gap-1.5">
+                <FileCheck2 className="w-3.5 h-3.5 text-sky-600" />
+                <span>Visa Category / Type</span>
+              </label>
+              <select
+                value={String(selectedVisaTypeId || application.visa_type_id)}
+                onChange={(e) => setSelectedVisaTypeId(Number(e.target.value))}
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600 cursor-pointer"
+              >
+                {availableVisaTypes.map((vt) => (
+                  <option key={vt.id} value={String(vt.id)}>
+                    {vt.name}
+                  </option>
+                ))}
+              </select>
             </div>
           )}
 

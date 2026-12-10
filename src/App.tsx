@@ -1249,6 +1249,7 @@ export default function App() {
             isOpen={statusModalOpen}
             onClose={() => setStatusModalOpen(false)}
             application={statusTargetApp}
+            visaTypes={visaTypes}
             onStatusUpdated={(updatedApp) => {
               if (updatedApp) {
                 setApplications((prev) =>

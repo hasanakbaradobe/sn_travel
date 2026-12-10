@@ -950,6 +950,7 @@ apiRouter.put('/applications/:id', async (req: Request, res: Response) => {
   if (!updated) {
     return res.status(404).json({ error: 'Application not found' });
   }
+  broadcastDataChange('data_changed', { endpoint: req.path, applicationId: id });
   return res.json(updated);
 });
 
