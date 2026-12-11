@@ -498,23 +498,6 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 self-start sm:self-auto">
-          {onOpenSettingsTags && (
-            <button
-              type="button"
-              onClick={onOpenSettingsTags}
-              title="Configure Custom Reminder Tags in Settings"
-              className="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
-            >
-              <Tag className="w-3.5 h-3.5 text-amber-600" />
-              <span className="hidden sm:inline">Reminder Tags</span>
-              {requirementTags.filter((t) => Number(t.is_active) === 1).length > 0 && (
-                <span className="text-[10px] font-bold bg-amber-200/80 text-amber-950 px-1.5 py-0.2 rounded-full">
-                  {requirementTags.filter((t) => Number(t.is_active) === 1).length}
-                </span>
-              )}
-            </button>
-          )}
-
           <button
             onClick={onOpenNewApplication}
             className="px-4 py-2 bg-sky-700 hover:bg-sky-800 text-white rounded-lg text-xs sm:text-sm font-semibold shadow-xs flex items-center gap-1.5 transition active:scale-95"
