@@ -31,6 +31,7 @@ interface ClientsViewProps {
   onOpenClient: (clientId: number) => void;
   onOpenNewClient: () => void;
   onOpenPassportScanner?: () => void;
+  onOpenNewApplication?: (clientId: number, clientName: string) => void;
   searchFilter?: string;
   onRefreshData?: () => void;
 }
@@ -41,6 +42,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   onOpenClient,
   onOpenNewClient,
   onOpenPassportScanner,
+  onOpenNewApplication,
   searchFilter = '',
   onRefreshData,
 }) => {
@@ -385,6 +387,19 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                         <span className={`w-1.5 h-1.5 rounded-full ${statusConf.dotClass}`} />
                         {activeApp.status}
                       </span>
+                    ) : onOpenNewApplication ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenNewApplication(client.id, client.full_name);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 hover:text-sky-900 border border-sky-200 text-[11px] font-semibold transition active:scale-95 shrink-0 cursor-pointer"
+                        title={`Create new visa application for ${client.full_name}`}
+                      >
+                        <Plus className="w-3 h-3 shrink-0" />
+                        <span>New Application</span>
+                      </button>
                     ) : (
                       <span className="text-[10px] text-slate-400 italic shrink-0">No active case</span>
                     )}
@@ -707,6 +722,19 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                             <span className={`w-1.5 h-1.5 rounded-full ${statusConf.dotClass}`} />
                             {activeApp?.status}
                           </span>
+                        ) : onOpenNewApplication ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenNewApplication(client.id, client.full_name);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 hover:text-sky-900 border border-sky-200 hover:border-sky-300 text-[11px] font-semibold transition active:scale-95 cursor-pointer"
+                            title={`Create new visa application for ${client.full_name}`}
+                          >
+                            <Plus className="w-3 h-3 shrink-0" />
+                            <span>New Application</span>
+                          </button>
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}

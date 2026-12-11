@@ -1076,6 +1076,7 @@ export default function App() {
                   onOpenClient={handleOpenClient}
                   onOpenNewClient={() => setCreateClientModalOpen(true)}
                   onOpenPassportScanner={() => setPassportScannerModalOpen(true)}
+                  onOpenNewApplication={(cid, cname) => handleOpenNewAppForClient(cid, cname)}
                   searchFilter={globalSearch}
                   onRefreshData={() => refreshAllData(true)}
                 />
