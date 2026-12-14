@@ -66,7 +66,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
   const [issueDate, setIssueDate] = useState(getLocalDateString());
   const [dueDate, setDueDate] = useState('');
   const [status, setStatus] = useState<InvoiceStatus>('Pending');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | ''>('Bank Transfer');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | ''>('Cash');
   const [currency, setCurrency] = useState('MYR');
   const [discount, setDiscount] = useState<number>(0);
   const [paidAmount, setPaidAmount] = useState<number>(0);
@@ -160,7 +160,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
         setIssueDate(today);
         setDueDate('');
         setStatus('Pending');
-        setPaymentMethod('Bank Transfer');
+        setPaymentMethod('Cash');
         setCurrency(settings?.default_currency || 'MYR');
         setDiscount(0);
         setPaidAmount(0);
@@ -555,8 +555,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
                 onChange={e => setPaymentMethod(e.target.value as PaymentMethod)}
                 className="w-full text-xs bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-slate-800 focus:ring-2 focus:ring-sky-500"
               >
-                <option value="Bank Transfer">Bank Transfer</option>
                 <option value="Cash">Cash</option>
+                <option value="Bank Transfer">Bank Transfer</option>
                 <option value="Credit Card">Credit Card</option>
                 <option value="WeChat Pay">WeChat Pay</option>
                 <option value="Alipay">Alipay</option>

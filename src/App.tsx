@@ -82,7 +82,48 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<'fields' | 'visatypes' | 'countries' | 'tags' | 'hotels' | 'invoices' | 'users' | 'cleanup' | 'security'>('fields');
   const [selectedClientId, setSelectedClientId] = useState<number | null>(null);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('sn_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [globalSearch, setGlobalSearch] = useState('');
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('sn_sidebar_collapsed', String(next));
+      } catch {
+        // ignore storage restrictions
+      }
+      return next;
+    });
+  };
+
+  // Global keyboard shortcut: Ctrl+B / Cmd+B toggles desktop sidebar minimize/expand
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+        const target = e.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+        ) {
+          return;
+        }
+        e.preventDefault();
+        toggleSidebarCollapsed();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   // Secret Login URL & Gatekeeper State
   const [secretGateChecking, setSecretGateChecking] = useState(!Boolean(api.getCurrentUser()));
@@ -985,6 +1026,8 @@ export default function App() {
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
           onOpenMobile={() => setMobileSidebarOpen(true)}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={toggleSidebarCollapsed}
           todayTasksCount={metrics?.today_tasks || 0}
           attentionAppsCount={
             applications.filter(
@@ -1004,7 +1047,7 @@ export default function App() {
         />
 
         {/* Main Content Area */}
-        <div className="flex-1 flex flex-col min-w-0">
+        <div className="flex-1 flex flex-col min-w-0 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]">
           <Header
             currentUser={currentUser}
             onLogout={handleLogout}
@@ -1030,7 +1073,10 @@ export default function App() {
             onNavigateApplications={() => navigateTo('applications')}
           />
 
-          <main className="flex-1 pb-24 lg:pb-16">
+          <main
+            data-sidebar-collapsed={sidebarCollapsed ? 'true' : 'false'}
+            className="flex-1 pb-24 lg:pb-16 workspace-main"
+          >
             <React.Suspense fallback={<ViewLoadingSkeleton />}>
               {/* Dashboard View */}
             {currentTab === 'dashboard' && (

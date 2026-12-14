@@ -115,25 +115,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         {/* Quick Actions */}
         <div className="flex items-center flex-wrap gap-2">
-          {onOpenPassportScanner && (
-            <button
-              onClick={onOpenPassportScanner}
-              className="px-3 py-2 bg-gradient-to-r from-slate-900 to-sky-950 hover:from-slate-800 hover:to-sky-900 text-sky-300 border border-sky-800/40 rounded-xl text-xs font-semibold shadow-xs flex items-center gap-1.5 transition active:scale-95 cursor-pointer"
-              title="Scan passport identity page with AI OCR"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-sky-400" />
-              <span>Scan Passport</span>
-            </button>
-          )}
-
-          <button
-            onClick={onOpenNewClient}
-            className="px-3.5 py-2 bg-sky-700 hover:bg-sky-800 text-white rounded-xl text-xs font-semibold shadow-xs flex items-center gap-1.5 transition active:scale-95 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Client</span>
-          </button>
-
           <button
             onClick={onOpenNewApplication}
             className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold shadow-xs flex items-center gap-1.5 transition active:scale-95 cursor-pointer"

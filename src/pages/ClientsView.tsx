@@ -246,27 +246,6 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
             Manage China visa clients, view linked cases, passport data, and next actions.
           </p>
         </div>
-
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          {onOpenPassportScanner && (
-            <button
-              onClick={onOpenPassportScanner}
-              className="flex-1 sm:flex-initial justify-center px-3.5 py-2 bg-gradient-to-r from-slate-900 to-sky-950 hover:from-slate-800 hover:to-sky-900 text-sky-300 border border-sky-800/50 rounded-xl sm:rounded-lg text-xs font-semibold shadow-xs flex items-center gap-1.5 transition active:scale-95 cursor-pointer"
-              title="Scan client passport with Tesseract OCR & ICAO 9303 MRZ engine"
-            >
-              <Camera className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-              <span>Scan Passport</span>
-            </button>
-          )}
-
-          <button
-            onClick={onOpenNewClient}
-            className="flex-1 sm:flex-initial justify-center px-4 py-2 bg-sky-700 hover:bg-sky-800 text-white rounded-xl sm:rounded-lg text-xs font-semibold shadow-xs flex items-center gap-1.5 transition active:scale-95 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5 shrink-0" />
-            <span>New Client</span>
-          </button>
-        </div>
       </div>
 
       {/* Search & Filter Bar */}

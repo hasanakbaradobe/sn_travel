@@ -73,3 +73,23 @@ button, input, select, textarea {
   font-variant-numeric: tabular-nums;
 }
 
+/* Smooth page workspace expansion when desktop sidebar is minimized */
+@media (min-width: 1024px) {
+  main.workspace-main > div {
+    transition:
+      max-width 320ms cubic-bezier(0.22, 1, 0.36, 1),
+      padding 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  main.workspace-main[data-sidebar-collapsed='true'] > div.max-w-7xl,
+  main.workspace-main[data-sidebar-collapsed='true'] > div.max-w-\[1360px\],
+  main.workspace-main[data-sidebar-collapsed='true'] > div.max-w-6xl {
+    max-width: min(1560px, 100%);
+  }
+
+  main.workspace-main[data-sidebar-collapsed='true'] > div.max-w-5xl {
+    max-width: min(76rem, 100%);
+  }
+}
+
+
