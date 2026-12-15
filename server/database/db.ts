@@ -130,9 +130,9 @@ async function probeMySQLConnection(force = false): Promise<boolean> {
 async function ensureMySQLSchemaOnce(): Promise<void> {
   if (!pool || !isConnectedToMySQL || schemaInitialized) return;
 
-  // Fast-path skip if schema_migrations_v5 was already loaded in Phase 1 settings
+  // Fast-path skip if schema_migrations_v6 was already loaded in Phase 1 settings
   const alreadyMigrated = (store?.settings || []).some(
-    (s: any) => s.setting_key === 'schema_migrations_v5' && String(s.setting_value) === '1'
+    (s: any) => s.setting_key === 'schema_migrations_v6' && String(s.setting_value) === '1'
   );
   if (alreadyMigrated) {
     schemaInitialized = true;
@@ -249,6 +249,21 @@ async function ensureMySQLSchemaOnce(): Promise<void> {
               unit_price DECIMAL(12,2) NOT NULL DEFAULT 0.00,
               total DECIMAL(12,2) NOT NULL DEFAULT 0.00,
               INDEX idx_inv_items_invoice (invoice_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+          `),
+          conn.query(`
+            CREATE TABLE IF NOT EXISTS client_email_templates (
+              id INT AUTO_INCREMENT PRIMARY KEY,
+              name VARCHAR(150) NOT NULL,
+              category VARCHAR(60) NOT NULL DEFAULT 'General',
+              subject VARCHAR(255) NOT NULL DEFAULT '',
+              body LONGTEXT NOT NULL,
+              is_active TINYINT(1) NOT NULL DEFAULT 1,
+              display_order INT NOT NULL DEFAULT 0,
+              created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+              updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              INDEX idx_email_templates_active (is_active),
+              INDEX idx_email_templates_order (display_order)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
           `),
         ]);
@@ -421,6 +436,26 @@ async function ensureMySQLSchemaOnce(): Promise<void> {
             store.nextIds.hotel_rooms = 1;
             saveStore(store, true);
           }
+          // Seed starter client_email_templates once if table is empty
+          const [[tplCountRows], [tplSeededRows]]: any = await Promise.all([
+            conn.query('SELECT COUNT(*) as cnt FROM client_email_templates').catch(() => [[{ cnt: 0 }]]),
+            conn.query("SELECT setting_value FROM settings WHERE setting_key = 'email_templates_seeded_v1' LIMIT 1").catch(() => [[]]),
+          ]);
+          const tplCnt = Number(tplCountRows?.[0]?.cnt || 0);
+          const alreadySeededTpls = Array.isArray(tplSeededRows) && tplSeededRows.length > 0;
+          if (tplCnt === 0 && !alreadySeededTpls) {
+            const initTemplates = getInitialData().client_email_templates;
+            for (const tpl of initTemplates) {
+              await conn.query(
+                `INSERT IGNORE INTO client_email_templates (id, name, category, subject, body, is_active, display_order, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+                [tpl.id, tpl.name, tpl.category, tpl.subject, tpl.body, tpl.is_active, tpl.display_order]
+              ).catch(() => {});
+            }
+            await conn.query(
+              "INSERT INTO settings (setting_key, setting_value) VALUES ('email_templates_seeded_v1', '1') ON DUPLICATE KEY UPDATE setting_value = '1'"
+            ).catch(() => {});
+          }
         } catch (e: any) {
           console.warn('[MySQL] Initial seed check warning:', e.message);
         }
@@ -428,7 +463,7 @@ async function ensureMySQLSchemaOnce(): Promise<void> {
         // Persist one-time migration marker so future restarts skip all DDL/INFORMATION_SCHEMA queries
         await conn
           .query(
-            "INSERT INTO settings (setting_key, setting_value) VALUES ('schema_migrations_v5', '1') ON DUPLICATE KEY UPDATE setting_value = '1'"
+            "INSERT INTO settings (setting_key, setting_value) VALUES ('schema_migrations_v6', '1') ON DUPLICATE KEY UPDATE setting_value = '1'"
           )
           .catch(() => {});
         schemaInitialized = true;
@@ -846,12 +881,25 @@ interface InvoiceSettings {
   updated_at?: string;
 }
 
+interface ClientEmailTemplate {
+  id: number;
+  name: string;
+  category: string;
+  subject: string;
+  body: string;
+  is_active: number;
+  display_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
 interface StoreData {
   users: User[];
   countries: Country[];
   clients: Client[];
   client_custom_fields: CustomField[];
   client_custom_field_values: CustomFieldValue[];
+  client_email_templates: ClientEmailTemplate[];
   visa_types: VisaType[];
   visa_requirement_tags: VisaRequirementTag[];
   visa_applications: VisaApplication[];
@@ -1135,6 +1183,30 @@ function getInitialData(): StoreData {
       { id: 7, name: 'Document Legalization & Chinese Translation', description: 'Certified translation into Simplified Chinese by accredited legal translator', default_unit_price: 45, category: 'Document Services', is_active: 1, display_order: 7, created_at: now, updated_at: now },
       { id: 8, name: 'Secure Passport Return Courier Delivery', description: 'Insured premium diplomatic courier return delivery to client doorstep', default_unit_price: 25, category: 'Logistics', is_active: 1, display_order: 8, created_at: now, updated_at: now },
     ],
+    client_email_templates: [
+      {
+        id: 1,
+        name: 'Visa Application & Document Confirmation',
+        category: 'Documents',
+        subject: 'China Visa Application Update — {{client_name}} ({{passport_number}})',
+        body: `Dear {{client_name}},\n\nThank you for choosing {{company_name}} for your China visa application.\n\nWe are pleased to confirm your profile details on file:\n• Client ID: {{client_id}}\n• Full Name: {{client_name}}\n• Passport Number: {{passport_number}}\n• Nationality: {{country}}\n• Visa Category: {{visa_type}}\n• Current Status: {{visa_status}}\n\nPlease reply to this email or contact us on WhatsApp if any detail needs correction or if you have additional documents to share.\n\nBest regards,\n{{company_name}}`,
+        is_active: 1,
+        display_order: 1,
+        created_at: now,
+        updated_at: now,
+      },
+      {
+        id: 2,
+        name: 'Passport & Visa Ready for Collection',
+        category: 'Collection',
+        subject: 'Ready for Collection: {{client_name}} — Passport {{passport_number}}',
+        body: `Dear {{client_name}},\n\nGood news! Your China visa application ({{application_id}}) for Passport No. {{passport_number}} is ready for collection.\n\n• Visa Category: {{visa_type}}\n• Collection / Delivery Date: {{delivery_date}}\n\nKindly bring your original receipt when collecting your passport, or let us know your preferred courier delivery address.\n\nWarm regards,\n{{company_name}}`,
+        is_active: 1,
+        display_order: 2,
+        created_at: now,
+        updated_at: now,
+      },
+    ],
     invoices: [],
     invoice_items: [],
     nextIds: {
@@ -1143,6 +1215,7 @@ function getInitialData(): StoreData {
       clients: 1,
       client_custom_fields: 7,
       client_custom_field_values: 1,
+      client_email_templates: 3,
       visa_types: 9,
       visa_requirement_tags: 2,
       visa_applications: 1,
@@ -1271,6 +1344,13 @@ function loadStore(): StoreData {
           setting_value: '1',
           updated_at: new Date().toISOString(),
         });
+        needsSave = true;
+      }
+      if (!Array.isArray(parsed.client_email_templates)) {
+        parsed.client_email_templates = getInitialData().client_email_templates;
+        parsed.nextIds = parsed.nextIds || {};
+        parsed.nextIds.client_email_templates =
+          Math.max(...parsed.client_email_templates.map((t: any) => Number(t.id) || 0), 0) + 1;
         needsSave = true;
       }
       if (!Array.isArray(parsed.visa_requirement_tags)) {
@@ -1871,6 +1951,7 @@ function recalculateNextIds(): void {
     clients: Math.max(...store.clients.map(x => x.id), 0) + 1,
     client_custom_fields: Math.max(...store.client_custom_fields.map(x => x.id), 0) + 1,
     client_custom_field_values: Math.max(...store.client_custom_field_values.map(x => x.id || 0), 0) + 1,
+    client_email_templates: Math.max(...(store.client_email_templates || []).map(x => x.id), 0) + 1,
     visa_types: Math.max(...store.visa_types.map(x => x.id), 0) + 1,
     visa_requirement_tags: Math.max(...(store.visa_requirement_tags || []).map(x => x.id), 0) + 1,
     visa_applications: Math.max(...store.visa_applications.map(x => x.id), 0) + 1,
@@ -1990,10 +2071,23 @@ function applySecondaryRowsToStore(rows: {
   invCat: any;
   inv: any;
   invItems: any;
+  emailTpls?: any;
 }): void {
-  const { cf, cfv, ash, cm, al, hr, invS, invCat, inv, invItems } = rows;
+  const { cf, cfv, ash, cm, al, hr, invS, invCat, inv, invItems, emailTpls } = rows;
   if (Array.isArray(cf)) store.client_custom_fields = cf;
   if (Array.isArray(cfv)) store.client_custom_field_values = cfv;
+  if (Array.isArray(emailTpls)) {
+    store.client_email_templates = emailTpls.map((t: any) => ({
+      ...t,
+      id: Number(t.id),
+      name: String(t.name || ''),
+      category: String(t.category || 'General'),
+      subject: String(t.subject || ''),
+      body: String(t.body || ''),
+      is_active: Number(t.is_active ?? 1),
+      display_order: Number(t.display_order || 0),
+    }));
+  }
   if (Array.isArray(ash)) store.application_status_history = ash;
   if (Array.isArray(cm)) store.comments = cm;
   if (Array.isArray(al)) store.activity_logs = al;
@@ -2131,6 +2225,7 @@ async function syncSecondaryFromMySQL(): Promise<void> {
     'SELECT * FROM invoice_catalog_items ORDER BY display_order ASC, id ASC',
     'SELECT * FROM invoices ORDER BY id DESC',
     'SELECT * FROM invoice_items',
+    'SELECT * FROM client_email_templates ORDER BY display_order ASC, id ASC',
   ];
 
   const results = await runWithConcurrency(
@@ -2141,8 +2236,8 @@ async function syncSecondaryFromMySQL(): Promise<void> {
   if (results.every((r) => !r.ok)) return;
   if (lastLocalMutationTime > syncStart) return;
 
-  const [cf, cfv, ash, cm, al, hr, invS, invCat, inv, invItems] = results.map((r) => r.rows);
-  applySecondaryRowsToStore({ cf, cfv, ash, cm, al, hr, invS, invCat, inv, invItems });
+  const [cf, cfv, ash, cm, al, hr, invS, invCat, inv, invItems, emailTpls] = results.map((r) => r.rows);
+  applySecondaryRowsToStore({ cf, cfv, ash, cm, al, hr, invS, invCat, inv, invItems, emailTpls });
   recalculateNextIds();
 
   const afterFingerprint = computeStoreFingerprint(store);
@@ -2208,6 +2303,7 @@ async function syncFromMySQL(force = false): Promise<void> {
         'SELECT * FROM invoice_catalog_items ORDER BY display_order ASC, id ASC',
         'SELECT * FROM invoices ORDER BY id DESC',
         'SELECT * FROM invoice_items',
+        'SELECT * FROM client_email_templates ORDER BY display_order ASC, id ASC',
       ];
 
       // Run in controlled batches of 6 concurrent queries to stay within shared MySQL connection limits while staying fast
@@ -2229,11 +2325,11 @@ async function syncFromMySQL(force = false): Promise<void> {
         return;
       }
 
-      const [u, c, cl, cf, cfv, vt, va, ash, t, cm, al, h, hr, hb, s, fu, invS, invCat, inv, invItems] = results.map(
+      const [u, c, cl, cf, cfv, vt, va, ash, t, cm, al, h, hr, hb, s, fu, invS, invCat, inv, invItems, emailTpls] = results.map(
         (r) => r.rows
       );
       applyCoreRowsToStore({ u, c, cl, vt, va, t, h, hb, s, fu });
-      applySecondaryRowsToStore({ cf, cfv, ash, cm, al, hr, invS, invCat, inv, invItems });
+      applySecondaryRowsToStore({ cf, cfv, ash, cm, al, hr, invS, invCat, inv, invItems, emailTpls });
       recalculateNextIds();
 
       const wasInitial = !hasCompletedInitialSync;
@@ -4577,6 +4673,117 @@ export const dbService = {
 
     saveStore(store);
     this.logActivity(userId, 'DELETE_CUSTOM_FIELD', 'SETTINGS', id, `Deleted custom field "${field.field_label}"`);
+    return true;
+  },
+
+  // Client Email Text Templates
+  getEmailTemplates(activeOnly = false) {
+    if (!Array.isArray(store.client_email_templates)) {
+      store.client_email_templates = [];
+    }
+    let list = [...store.client_email_templates];
+    if (activeOnly) {
+      list = list.filter(t => Number(t.is_active) === 1);
+    }
+    return list.sort((a, b) => (a.display_order ?? a.id) - (b.display_order ?? b.id) || a.id - b.id);
+  },
+
+  async createEmailTemplate(
+    data: {
+      name: string;
+      category?: string;
+      subject?: string;
+      body: string;
+      is_active?: number;
+      display_order?: number;
+    },
+    userId = 1
+  ) {
+    if (!Array.isArray(store.client_email_templates)) {
+      store.client_email_templates = [];
+    }
+    const id = nextEntityId('client_email_templates', store.client_email_templates);
+    const maxOrder = store.client_email_templates.reduce((m, t) => Math.max(m, Number(t.display_order || 0)), 0);
+    const now = new Date().toISOString();
+    const tpl: ClientEmailTemplate = {
+      id,
+      name: data.name.trim().slice(0, 150),
+      category: (data.category || 'General').trim().slice(0, 60) || 'General',
+      subject: (data.subject || '').trim().slice(0, 255),
+      body: data.body.slice(0, 50000),
+      is_active: data.is_active !== undefined ? (Number(data.is_active) ? 1 : 0) : 1,
+      display_order: data.display_order !== undefined ? Number(data.display_order) : maxOrder + 1,
+      created_at: now,
+      updated_at: now,
+    };
+
+    store.client_email_templates.push(tpl);
+
+    await runMySQLWrite(async (activePool) => {
+      await activePool.query(
+        `INSERT INTO client_email_templates (id, name, category, subject, body, is_active, display_order, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
+         ON DUPLICATE KEY UPDATE
+           name = VALUES(name), category = VALUES(category), subject = VALUES(subject),
+           body = VALUES(body), is_active = VALUES(is_active), display_order = VALUES(display_order), updated_at = NOW()`,
+        [tpl.id, tpl.name, tpl.category, tpl.subject, tpl.body, tpl.is_active, tpl.display_order]
+      );
+    }, { label: 'createEmailTemplate' });
+
+    saveStore(store);
+    this.logActivity(userId, 'CREATE_EMAIL_TEMPLATE', 'SETTINGS', tpl.id, `Created client email template "${tpl.name}"`);
+    return tpl;
+  },
+
+  async updateEmailTemplate(id: number, data: Partial<ClientEmailTemplate>, userId = 1) {
+    if (!Array.isArray(store.client_email_templates)) return null;
+    const tpl = store.client_email_templates.find(t => Number(t.id) === Number(id));
+    if (!tpl) return null;
+
+    if (data.name !== undefined) tpl.name = String(data.name).trim().slice(0, 150);
+    if (data.category !== undefined) tpl.category = String(data.category).trim().slice(0, 60) || 'General';
+    if (data.subject !== undefined) tpl.subject = String(data.subject).trim().slice(0, 255);
+    if (data.body !== undefined) tpl.body = String(data.body).slice(0, 50000);
+    if (data.is_active !== undefined) tpl.is_active = Number(data.is_active) ? 1 : 0;
+    if (data.display_order !== undefined) tpl.display_order = Number(data.display_order);
+    tpl.updated_at = new Date().toISOString();
+
+    await runMySQLWrite(async (activePool) => {
+      const [res]: any = await activePool.query(
+        `UPDATE client_email_templates
+         SET name = ?, category = ?, subject = ?, body = ?, is_active = ?, display_order = ?, updated_at = NOW()
+         WHERE id = ?`,
+        [tpl.name, tpl.category, tpl.subject, tpl.body, tpl.is_active, tpl.display_order, tpl.id]
+      );
+      if (!res || res.affectedRows === 0) {
+        await activePool.query(
+          `INSERT INTO client_email_templates (id, name, category, subject, body, is_active, display_order, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
+           ON DUPLICATE KEY UPDATE
+             name = VALUES(name), category = VALUES(category), subject = VALUES(subject),
+             body = VALUES(body), is_active = VALUES(is_active), display_order = VALUES(display_order), updated_at = NOW()`,
+          [tpl.id, tpl.name, tpl.category, tpl.subject, tpl.body, tpl.is_active, tpl.display_order]
+        );
+      }
+    }, { label: 'updateEmailTemplate' });
+
+    saveStore(store);
+    this.logActivity(userId, 'UPDATE_EMAIL_TEMPLATE', 'SETTINGS', tpl.id, `Updated client email template "${tpl.name}"`);
+    return tpl;
+  },
+
+  async deleteEmailTemplate(id: number, userId = 1) {
+    if (!Array.isArray(store.client_email_templates)) return false;
+    const idx = store.client_email_templates.findIndex(t => Number(t.id) === Number(id));
+    if (idx === -1) return false;
+    const [removed] = store.client_email_templates.splice(idx, 1);
+
+    await runMySQLWrite(async (activePool) => {
+      await activePool.query('DELETE FROM client_email_templates WHERE id = ?', [id]);
+    }, { label: 'deleteEmailTemplate' });
+
+    saveStore(store);
+    this.logActivity(userId, 'DELETE_EMAIL_TEMPLATE', 'SETTINGS', id, `Deleted client email template "${removed.name}"`);
     return true;
   },
 
@@ -7104,6 +7311,7 @@ export const dbService = {
       users: ['id', 'name', 'email', 'password_hash', 'role', 'is_active', 'last_login_at', 'created_at', 'updated_at'],
       countries: ['id', 'name', 'code', 'is_active', 'created_at'],
       client_custom_fields: ['id', 'field_name', 'field_label', 'field_type', 'field_options', 'is_required', 'is_active', 'display_order', 'created_at', 'updated_at'],
+      client_email_templates: ['id', 'name', 'category', 'subject', 'body', 'is_active', 'display_order', 'created_at', 'updated_at'],
       clients: ['id', 'client_id', 'full_name', 'passport_number', 'country', 'phone', 'whatsapp', 'email', 'date_of_birth', 'address', 'occupation', 'notes', 'google_drive_url', 'photo_url', 'created_at', 'updated_at'],
       client_custom_field_values: ['id', 'client_id', 'field_id', 'value', 'updated_at'],
       visa_types: ['id', 'name', 'description', 'is_active', 'display_order', 'created_at', 'updated_at'],
@@ -7146,6 +7354,7 @@ export const dbService = {
     dumpTable('users', store.users);
     dumpTable('countries', store.countries);
     dumpTable('client_custom_fields', store.client_custom_fields);
+    dumpTable('client_email_templates', store.client_email_templates || []);
     dumpTable('clients', store.clients);
     dumpTable('client_custom_field_values', store.client_custom_field_values);
     dumpTable('visa_types', store.visa_types);
@@ -7195,6 +7404,7 @@ export const dbService = {
       { table: 'users', columns: ['id', 'name', 'email', 'password_hash', 'role', 'is_active', 'last_login_at', 'created_at', 'updated_at'], getRows: () => store.users || [] },
       { table: 'countries', columns: ['id', 'name', 'code', 'is_active', 'created_at'], getRows: () => store.countries || [] },
       { table: 'client_custom_fields', columns: ['id', 'field_name', 'field_label', 'field_type', 'field_options', 'is_required', 'is_active', 'display_order', 'created_at', 'updated_at'], getRows: () => store.client_custom_fields || [] },
+      { table: 'client_email_templates', columns: ['id', 'name', 'category', 'subject', 'body', 'is_active', 'display_order', 'created_at', 'updated_at'], getRows: () => store.client_email_templates || [] },
       { table: 'clients', columns: ['id', 'client_id', 'full_name', 'passport_number', 'country', 'phone', 'whatsapp', 'email', 'date_of_birth', 'address', 'occupation', 'notes', 'google_drive_url', 'photo_url', 'created_at', 'updated_at'], getRows: () => store.clients || [] },
       { table: 'client_custom_field_values', columns: ['id', 'client_id', 'field_id', 'value', 'updated_at'], getRows: () => store.client_custom_field_values || [] },
       { table: 'visa_types', columns: ['id', 'name', 'description', 'is_active', 'display_order', 'created_at', 'updated_at'], getRows: () => store.visa_types || [] },
@@ -7280,6 +7490,7 @@ export const dbService = {
       if (Array.isArray(parsed.users) && parsed.users.length > 0) store.users = parsed.users;
       if (Array.isArray(parsed.countries)) store.countries = parsed.countries;
       if (Array.isArray(parsed.client_custom_fields)) store.client_custom_fields = parsed.client_custom_fields;
+      if (Array.isArray(parsed.client_email_templates)) store.client_email_templates = parsed.client_email_templates;
       store.clients = parsed.clients;
       if (Array.isArray(parsed.client_custom_field_values)) store.client_custom_field_values = parsed.client_custom_field_values;
       if (Array.isArray(parsed.visa_types)) store.visa_types = parsed.visa_types;
@@ -7309,6 +7520,7 @@ export const dbService = {
         clients: maxIdOf(store.clients),
         client_custom_fields: maxIdOf(store.client_custom_fields),
         client_custom_field_values: maxIdOf(store.client_custom_field_values),
+        client_email_templates: maxIdOf(store.client_email_templates),
         visa_types: maxIdOf(store.visa_types),
         visa_applications: maxIdOf(store.visa_applications),
         application_status_history: maxIdOf(store.application_status_history),

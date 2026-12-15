@@ -109,6 +109,24 @@ CREATE TABLE `client_custom_field_values` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- --------------------------------------------------------
+-- Table: client_email_templates
+-- --------------------------------------------------------
+DROP TABLE IF EXISTS `client_email_templates`;
+CREATE TABLE `client_email_templates` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `name` VARCHAR(150) NOT NULL,
+  `category` VARCHAR(60) NOT NULL DEFAULT 'General',
+  `subject` VARCHAR(255) NOT NULL DEFAULT '',
+  `body` LONGTEXT NOT NULL,
+  `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+  `display_order` INT NOT NULL DEFAULT 0,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX `idx_email_templates_active` (`is_active`),
+  INDEX `idx_email_templates_order` (`display_order`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
 -- Table: visa_types
 -- --------------------------------------------------------
 DROP TABLE IF EXISTS `visa_types`;

@@ -51,6 +51,7 @@ import { HotelBookingDetailModal } from '../components/HotelBookingDetailModal';
 import { CreateFollowUpModal } from '../components/CreateFollowUpModal';
 import { CreateInvoiceModal } from '../components/CreateInvoiceModal';
 import { InvoiceDetailModal } from '../components/InvoiceDetailModal';
+import { ClientEmailTextPanel } from '../components/ClientEmailTextPanel';
 import { Hotel } from '../types';
 import {
   getBookingPriceString,
@@ -1872,6 +1873,9 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
                       )}
                     </div>
                   )}
+
+                  {/* PERSONALIZED CLIENT EMAIL TEXT (Minimized by default) */}
+                  <ClientEmailTextPanel client={client} defaultExpanded={false} />
 
                   {/* 3. ACTIVE / PENDING TASKS SECTION */}
                   {(overviewActivityFilter === 'all' || overviewActivityFilter === 'task') && (

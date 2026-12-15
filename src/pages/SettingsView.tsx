@@ -52,6 +52,7 @@ import { api } from '../services/api';
 import {
   CustomField,
   CustomFieldType,
+  ClientEmailTemplate,
   VisaType,
   User,
   UserRole,
@@ -74,6 +75,7 @@ import {
 } from '../utils/requirementTags';
 import { getInvoiceLogoCandidates } from '../utils/imageUrl';
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
+import { ClientEmailTemplatesManager } from '../components/ClientEmailTemplatesManager';
 import { getLocalDateString, addDaysLocal } from '../utils/date';
 
 export type SettingsSubTab =
@@ -107,6 +109,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onDataPurged,
 }) => {
   const isSuperAdmin = currentUser?.role === 'super_admin';
+  const isAdminOrSuperAdmin = currentUser?.role === 'super_admin' || currentUser?.role === 'admin';
   const [activeTab, setActiveTab] = useState<SettingsSubTab>(
     initialTab === ('database' as any) ? 'fields' : initialTab
   );
@@ -177,8 +180,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [savingCatalogItem, setSavingCatalogItem] = useState(false);
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
-  // Custom Fields State
+  // Custom Fields & Client Email Templates State
   const [customFields, setCustomFields] = useState<CustomField[]>([]);
+  const [emailTemplates, setEmailTemplates] = useState<ClientEmailTemplate[]>([]);
   const [loadingFields, setLoadingFields] = useState(false);
   const [newFieldModalOpen, setNewFieldModalOpen] = useState(false);
   const [fieldLabel, setFieldLabel] = useState('');
@@ -442,8 +446,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const loadData = async () => {
     try {
       setLoadingFields(true);
-      const [flds, vts, ctrs, reqTags, usrs, htls, invS, catItems] = await Promise.all([
+      const [flds, emailTpls, vts, ctrs, reqTags, usrs, htls, invS, catItems] = await Promise.all([
         api.getCustomFields(false),
+        api.getEmailTemplates(false).catch(() => []),
         api.getVisaTypes(false),
         api.getCountries(false),
         api.getRequirementTags(false).catch(() => []),
@@ -453,6 +458,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         api.getInvoiceCatalog(false).catch(() => []),
       ]);
       setCustomFields(flds);
+      setEmailTemplates(Array.isArray(emailTpls) ? emailTpls : []);
       setVisaTypes(vts);
       setCountries(ctrs);
       setRequirementTags(Array.isArray(reqTags) ? reqTags : []);
@@ -1831,6 +1837,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </tbody>
             </table>
           </div>
+
+          {/* Client Email Text Templates (Auto-Filled Per Client) */}
+          <ClientEmailTemplatesManager
+            templates={emailTemplates}
+            customFields={customFields}
+            companyName={invoiceSettings?.company_name || 'SN Travels Agency'}
+            canManage={isAdminOrSuperAdmin}
+            onTemplatesChanged={loadData}
+            onFeedback={showFeedback}
+          />
         </div>
       )}
 

@@ -8,6 +8,7 @@ import {
   Client,
   ClientProfileDetails,
   CustomField,
+  ClientEmailTemplate,
   Country,
   VisaType,
   VisaRequirementTag,
@@ -733,6 +734,37 @@ class ApiService {
 
   async deleteCustomField(id: number): Promise<{ message: string }> {
     return this.request<{ message: string }>(`/custom-fields/${id}`, {
+      method: 'DELETE',
+    });
+  }
+
+  // Client Email Text Templates
+  async getEmailTemplates(activeOnly = false): Promise<ClientEmailTemplate[]> {
+    return this.request<ClientEmailTemplate[]>(`/email-templates${activeOnly ? '?active_only=true' : ''}`);
+  }
+
+  async createEmailTemplate(data: {
+    name: string;
+    category?: string;
+    subject?: string;
+    body: string;
+    is_active?: number;
+  }): Promise<ClientEmailTemplate> {
+    return this.request<ClientEmailTemplate>('/email-templates', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateEmailTemplate(id: number, data: Partial<ClientEmailTemplate>): Promise<ClientEmailTemplate> {
+    return this.request<ClientEmailTemplate>(`/email-templates/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteEmailTemplate(id: number): Promise<{ message: string }> {
+    return this.request<{ message: string }>(`/email-templates/${id}`, {
       method: 'DELETE',
     });
   }

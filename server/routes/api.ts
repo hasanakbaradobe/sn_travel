@@ -1310,6 +1310,95 @@ apiRouter.delete('/custom-fields/:id', requireSuperAdmin, async (req: Request, r
 });
 
 // --------------------------------------------------------------------------
+// Client Email Text Templates Endpoints (Admin & Super Admin manage, all staff read)
+// --------------------------------------------------------------------------
+apiRouter.get('/email-templates', (req: Request, res: Response) => {
+  const { active_only } = req.query;
+  const cacheKey = `email_templates_${active_only === 'true'}`;
+  const cached = getCachedReference(cacheKey);
+  if (cached) return res.json(cached);
+
+  const templates = dbService.getEmailTemplates(active_only === 'true');
+  setCachedReference(cacheKey, templates, 60000);
+  return res.json(templates);
+});
+
+apiRouter.post('/email-templates', requireAdminOrSuperAdmin, async (req: Request, res: Response) => {
+  const currentUser = (req as any).user;
+  const { name, category, subject, body, is_active, display_order } = req.body;
+
+  if (!name || typeof name !== 'string' || !name.trim()) {
+    return res.status(400).json({ error: 'Template name is required' });
+  }
+  if (!body || typeof body !== 'string' || !body.trim()) {
+    return res.status(400).json({ error: 'Email body text is required' });
+  }
+
+  const created = await dbService.createEmailTemplate(
+    {
+      name: name.trim(),
+      category: typeof category === 'string' && category.trim() ? category.trim() : 'General',
+      subject: typeof subject === 'string' ? subject.trim() : '',
+      body,
+      is_active: is_active !== undefined ? (Number(is_active) ? 1 : 0) : 1,
+      display_order: display_order !== undefined ? Number(display_order) : undefined,
+    },
+    currentUser.id
+  );
+  invalidateReferenceCache('email_templates_');
+  return res.status(201).json(created);
+});
+
+apiRouter.put('/email-templates/:id', requireAdminOrSuperAdmin, async (req: Request, res: Response) => {
+  const currentUser = (req as any).user;
+  const id = parsePositiveId(req.params.id);
+  if (!id) {
+    return res.status(400).json({ error: 'Invalid email template ID' });
+  }
+
+  const { name, category, subject, body, is_active, display_order } = req.body;
+  if (name !== undefined && (typeof name !== 'string' || !name.trim())) {
+    return res.status(400).json({ error: 'Template name cannot be empty' });
+  }
+  if (body !== undefined && (typeof body !== 'string' || !body.trim())) {
+    return res.status(400).json({ error: 'Email body text cannot be empty' });
+  }
+
+  const updated = await dbService.updateEmailTemplate(
+    id,
+    {
+      ...(name !== undefined ? { name: name.trim() } : {}),
+      ...(category !== undefined ? { category: String(category).trim() || 'General' } : {}),
+      ...(subject !== undefined ? { subject: String(subject).trim() } : {}),
+      ...(body !== undefined ? { body: String(body) } : {}),
+      ...(is_active !== undefined ? { is_active: Number(is_active) ? 1 : 0 } : {}),
+      ...(display_order !== undefined ? { display_order: Number(display_order) } : {}),
+    },
+    currentUser.id
+  );
+  if (!updated) {
+    return res.status(404).json({ error: 'Email template not found' });
+  }
+  invalidateReferenceCache('email_templates_');
+  return res.json(updated);
+});
+
+apiRouter.delete('/email-templates/:id', requireAdminOrSuperAdmin, async (req: Request, res: Response) => {
+  const currentUser = (req as any).user;
+  const id = parsePositiveId(req.params.id);
+  if (!id) {
+    return res.status(400).json({ error: 'Invalid email template ID' });
+  }
+
+  const success = await dbService.deleteEmailTemplate(id, currentUser.id);
+  if (!success) {
+    return res.status(404).json({ error: 'Email template not found' });
+  }
+  invalidateReferenceCache('email_templates_');
+  return res.json({ message: 'Email template deleted successfully' });
+});
+
+// --------------------------------------------------------------------------
 // Visa Types Endpoints (Admin & Super Admin)
 // --------------------------------------------------------------------------
 apiRouter.get('/visa-types', (req: Request, res: Response) => {

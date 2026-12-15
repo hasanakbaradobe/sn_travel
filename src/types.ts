@@ -105,6 +105,18 @@ export interface CustomField {
   created_at?: string;
 }
 
+export interface ClientEmailTemplate {
+  id: number;
+  name: string;
+  category: string;
+  subject: string;
+  body: string;
+  is_active: number;
+  display_order: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface Country {
   id: number;
   name: string;
