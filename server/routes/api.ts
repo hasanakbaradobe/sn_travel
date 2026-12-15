@@ -777,7 +777,7 @@ apiRouter.post('/scan-passport', async (req: Request, res: Response) => {
   } catch (err: any) {
     console.error('[API /scan-passport] Error:', err);
     return res.status(500).json({
-      error: err.message || 'Failed to scan passport image',
+      error: err?.expose ? err.message : 'Failed to scan passport image. Please try again.',
     });
   }
 });
@@ -918,7 +918,10 @@ apiRouter.delete('/clients/:id', async (req: Request, res: Response) => {
     return res.json({ message: 'Client deleted successfully' });
   } catch (err: any) {
     console.error('[API] Error deleting client:', err);
-    return res.status(500).json({ error: 'Failed to delete client: ' + (err.message || 'Server error') });
+    const status = typeof err?.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 500;
+    return res.status(status).json({
+      error: err?.expose ? err.message : 'Failed to delete client. Please try again.',
+    });
   }
 });
 
@@ -1805,7 +1808,8 @@ apiRouter.post('/db/sync', requireAdminOrSuperAdmin, async (_req: Request, res: 
       status,
     });
   } catch (err: any) {
-    return res.status(500).json({ error: `Failed to sync from database: ${err.message}` });
+    console.error('[API /db/sync] Error:', err);
+    return res.status(500).json({ error: err?.expose ? err.message : 'Failed to synchronize records from database.' });
   }
 });
 
@@ -1819,7 +1823,8 @@ apiRouter.get('/db/backup', requireSuperAdmin, (_req: Request, res: Response) =>
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     return res.send(sqlDump);
   } catch (err: any) {
-    return res.status(500).json({ error: `Failed to generate database backup: ${err.message}` });
+    console.error('[API /db/backup] Error:', err);
+    return res.status(500).json({ error: 'Failed to generate database backup.' });
   }
 });
 
@@ -1850,7 +1855,8 @@ apiRouter.get('/db/schema-sql', requireSuperAdmin, (_req: Request, res: Response
     }
     return res.status(404).send('-- schema.sql not found');
   } catch (err: any) {
-    return res.status(500).send(`Error: ${err.message}`);
+    console.error('[API /db/schema-sql] Error:', err);
+    return res.status(500).send('Error reading schema SQL.');
   }
 });
 
@@ -1863,7 +1869,8 @@ apiRouter.get('/db/seed-sql', requireSuperAdmin, (_req: Request, res: Response) 
     }
     return res.status(404).send('-- seed.sql not found');
   } catch (err: any) {
-    return res.status(500).send(`Error: ${err.message}`);
+    console.error('[API /db/seed-sql] Error:', err);
+    return res.status(500).send('Error reading seed SQL.');
   }
 });
 
@@ -1880,7 +1887,7 @@ apiRouter.get('/settings/secret-login-url', (req: Request, res: Response) => {
   return res.json(settings);
 });
 
-apiRouter.post('/settings/secret-login-url', (req: Request, res: Response) => {
+apiRouter.post('/settings/secret-login-url', async (req: Request, res: Response) => {
   const user = (req as any).user;
   if (user.role !== 'super_admin' && user.role !== 'admin') {
     return res.status(403).json({ error: 'Administrative privileges required.' });
@@ -1896,7 +1903,7 @@ apiRouter.post('/settings/secret-login-url', (req: Request, res: Response) => {
     });
   }
 
-  const updated = dbService.updateSecretLoginSettings(isEnabled, cleanKey || 'sn-secure-staff-2026', user.id);
+  const updated = await dbService.updateSecretLoginSettings(isEnabled, cleanKey || 'sn-secure-staff-2026', user.id);
   return res.json({
     message: 'Secret Login URL configuration updated successfully',
     ...updated,

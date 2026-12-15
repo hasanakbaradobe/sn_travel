@@ -59,16 +59,27 @@ function isTransientMySQLError(err: any): boolean {
   const msg = String(err?.message || '').toLowerCase();
   return (
     code === 'PROTOCOL_CONNECTION_LOST' ||
+    code === 'PROTOCOL_PACKETS_OUT_OF_ORDER' ||
     code === 'ECONNRESET' ||
+    code === 'ECONNREFUSED' ||
+    code === 'ENOTFOUND' ||
     code === 'ETIMEDOUT' ||
     code === 'EPIPE' ||
     code === 'PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR' ||
     code === 'ER_SERVER_SHUTDOWN' ||
     code === 'ER_TOO_MANY_USER_CONNECTIONS' ||
     code === 'ER_CON_COUNT_ERROR' ||
+    code === 'ER_LOCK_DEADLOCK' ||
+    code === 'ER_LOCK_WAIT_TIMEOUT' ||
+    code === 'ER_NET_READ_INTERRUPTED' ||
+    code === 'ER_NET_WRITE_INTERRUPTED' ||
+    code === 'ER_QUERY_INTERRUPTED' ||
     msg.includes('connection lost') ||
     msg.includes('closed state') ||
     msg.includes('read econnreset') ||
+    msg.includes('socket hang up') ||
+    msg.includes('deadlock') ||
+    msg.includes('lock wait timeout') ||
     msg.includes('timed out')
   );
 }
@@ -119,9 +130,9 @@ async function probeMySQLConnection(force = false): Promise<boolean> {
 async function ensureMySQLSchemaOnce(): Promise<void> {
   if (!pool || !isConnectedToMySQL || schemaInitialized) return;
 
-  // Fast-path skip if schema_migrations_v4 was already loaded in Phase 1 settings
+  // Fast-path skip if schema_migrations_v5 was already loaded in Phase 1 settings
   const alreadyMigrated = (store?.settings || []).some(
-    (s: any) => s.setting_key === 'schema_migrations_v4' && String(s.setting_value) === '1'
+    (s: any) => s.setting_key === 'schema_migrations_v5' && String(s.setting_value) === '1'
   );
   if (alreadyMigrated) {
     schemaInitialized = true;
@@ -290,7 +301,7 @@ async function ensureMySQLSchemaOnce(): Promise<void> {
             conn.query("SELECT setting_value FROM settings WHERE setting_key = 'default_currency_myr_set' LIMIT 1").catch(() => [[]]),
           ]);
 
-          // Ensure new signature columns exist on existing MySQL invoice_settings table, price_details on hotel_bookings, and display_order on visa_types
+          // Ensure new signature columns exist on existing MySQL tables and widen text/photo columns to prevent ER_DATA_TOO_LONG rejections
           await Promise.allSettled([
             conn.query("ALTER TABLE invoice_settings ADD COLUMN signature_enabled TINYINT(1) NOT NULL DEFAULT 1").catch(() => {}),
             conn.query("ALTER TABLE invoice_settings ADD COLUMN signature_name VARCHAR(150) DEFAULT 'Sarah Nadeem'").catch(() => {}),
@@ -298,9 +309,13 @@ async function ensureMySQLSchemaOnce(): Promise<void> {
             conn.query("ALTER TABLE invoice_settings ADD COLUMN signature_image_url LONGTEXT DEFAULT NULL").catch(() => {}),
             conn.query("ALTER TABLE invoice_settings ADD COLUMN signature_style VARCHAR(20) DEFAULT 'script'").catch(() => {}),
             conn.query("ALTER TABLE hotel_bookings ADD COLUMN price_details VARCHAR(500) DEFAULT NULL").catch(() => {}),
+            conn.query("ALTER TABLE hotel_bookings MODIFY COLUMN price_details VARCHAR(500) DEFAULT NULL").catch(() => {}),
             conn.query("ALTER TABLE hotel_bookings ADD COLUMN stay_segments LONGTEXT DEFAULT NULL").catch(() => {}),
             conn.query("ALTER TABLE hotel_bookings ADD COLUMN additional_client_ids LONGTEXT DEFAULT NULL").catch(() => {}),
             conn.query("ALTER TABLE visa_types ADD COLUMN display_order INT NOT NULL DEFAULT 0").catch(() => {}),
+            conn.query("ALTER TABLE clients MODIFY COLUMN photo_url LONGTEXT DEFAULT NULL").catch(() => {}),
+            conn.query("ALTER TABLE clients MODIFY COLUMN google_drive_url TEXT DEFAULT NULL").catch(() => {}),
+            conn.query("ALTER TABLE application_status_history MODIFY COLUMN notes TEXT DEFAULT NULL").catch(() => {}),
           ]);
 
           if (invSetRows && invSetRows[0] && Number(invSetRows[0].cnt) === 0) {
@@ -413,7 +428,7 @@ async function ensureMySQLSchemaOnce(): Promise<void> {
         // Persist one-time migration marker so future restarts skip all DDL/INFORMATION_SCHEMA queries
         await conn
           .query(
-            "INSERT INTO settings (setting_key, setting_value) VALUES ('schema_migrations_v4', '1') ON DUPLICATE KEY UPDATE setting_value = '1'"
+            "INSERT INTO settings (setting_key, setting_value) VALUES ('schema_migrations_v5', '1') ON DUPLICATE KEY UPDATE setting_value = '1'"
           )
           .catch(() => {});
         schemaInitialized = true;
@@ -1318,10 +1333,26 @@ function loadStore(): StoreData {
   return initial;
 }
 
-let saveStoreTimer: ReturnType<typeof setTimeout> | null = null;
 let saveStoreInFlight = false;
 let saveStorePendingData: StoreData | null = null;
 let dataVersion = 1;
+let shutdownHooksRegistered = false;
+
+function writeStoreFileSyncAtomic(dataToSave: StoreData) {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  const tmpFile = `${DATA_FILE}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    fs.writeFileSync(tmpFile, JSON.stringify(dataToSave), 'utf-8');
+    fs.renameSync(tmpFile, DATA_FILE);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+    } catch {}
+    throw err;
+  }
+}
 
 async function flushStoreToDisk(dataToSave: StoreData) {
   if (saveStoreInFlight) {
@@ -1337,41 +1368,58 @@ async function flushStoreToDisk(dataToSave: StoreData) {
     while (currentData) {
       const payload = JSON.stringify(currentData);
       currentData = null;
-      await fs.promises.writeFile(DATA_FILE, payload, 'utf-8');
+      const tmpFile = `${DATA_FILE}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
+      try {
+        await fs.promises.writeFile(tmpFile, payload, 'utf-8');
+        await fs.promises.rename(tmpFile, DATA_FILE);
+      } catch (writeErr) {
+        await fs.promises.unlink(tmpFile).catch(() => {});
+        throw writeErr;
+      }
       if (saveStorePendingData) {
         currentData = saveStorePendingData;
         saveStorePendingData = null;
       }
     }
   } catch (err) {
-    console.error('[Database] Failed to async write store file:', err);
+    console.error('[Database] Failed to atomic-write store file:', err);
   } finally {
     saveStoreInFlight = false;
+    if (saveStorePendingData) {
+      const next = saveStorePendingData;
+      saveStorePendingData = null;
+      void flushStoreToDisk(next);
+    }
   }
 }
 
 function saveStore(dataToSave: StoreData, immediate = false) {
   dataVersion += 1;
   if (immediate) {
+    saveStorePendingData = null;
     try {
-      if (!fs.existsSync(DATA_DIR)) {
-        fs.mkdirSync(DATA_DIR, { recursive: true });
-      }
-      fs.writeFileSync(DATA_FILE, JSON.stringify(dataToSave), 'utf-8');
+      writeStoreFileSyncAtomic(dataToSave);
     } catch (err) {
       console.error('[Database] Failed to write store file:', err);
     }
     return;
   }
 
-  // Coalesce frequent writes into a single non-blocking async disk flush without ever dropping a write
-  if (saveStoreTimer) {
-    clearTimeout(saveStoreTimer);
-  }
-  saveStoreTimer = setTimeout(() => {
-    saveStoreTimer = null;
-    void flushStoreToDisk(dataToSave);
-  }, 150);
+  // Flush immediately via serialized atomic queue (coalescing overlapping writes without a 150ms loss window)
+  void flushStoreToDisk(dataToSave);
+}
+
+if (!shutdownHooksRegistered) {
+  shutdownHooksRegistered = true;
+  const flushOnShutdown = () => {
+    try {
+      if (store && (saveStoreInFlight || saveStorePendingData)) {
+        writeStoreFileSyncAtomic(store);
+      }
+    } catch {}
+  };
+  process.once('SIGTERM', flushOnShutdown);
+  process.once('SIGINT', flushOnShutdown);
 }
 
 store = loadStore();
@@ -1556,6 +1604,77 @@ async function runWithConcurrency<T>(tasks: Array<() => Promise<T>>, concurrency
   return results;
 }
 
+function resolveValidUserId(userId?: number | null): number | null {
+  if (!userId) return null;
+  const numId = Number(userId);
+  if (!Number.isFinite(numId) || numId <= 0) return null;
+  return store.users.some((u) => Number(u.id) === numId) ? numId : null;
+}
+
+async function widenClientTextColumns(activePool: mysql.Pool): Promise<void> {
+  await Promise.allSettled([
+    activePool.query('ALTER TABLE clients MODIFY COLUMN photo_url LONGTEXT DEFAULT NULL').catch(() => {}),
+    activePool.query('ALTER TABLE clients MODIFY COLUMN google_drive_url TEXT DEFAULT NULL').catch(() => {}),
+  ]);
+}
+
+async function ensureHotelAndRoomInMySQL(
+  activePool: mysql.Pool,
+  hotelId?: number | null,
+  roomTypeId?: number | null
+): Promise<{ validHotelId: number | null; validRoomTypeId: number | null }> {
+  const resolvedHotelId = hotelId ? Number(hotelId) : null;
+  let resolvedRoomTypeId = roomTypeId ? Number(roomTypeId) : null;
+
+  if (resolvedHotelId) {
+    const hotel = (store.hotels || []).find((h) => Number(h.id) === resolvedHotelId);
+    if (hotel) {
+      await activePool.query(
+        `INSERT IGNORE INTO hotels (id, name, city, address, star_rating, phone, email, notes, is_active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+        [
+          hotel.id,
+          hotel.name,
+          hotel.city,
+          hotel.address,
+          hotel.star_rating,
+          hotel.phone,
+          hotel.email,
+          hotel.notes,
+          hotel.is_active ?? 1,
+        ]
+      );
+    }
+  }
+
+  if (resolvedRoomTypeId) {
+    const room = (store.hotel_rooms || []).find((r) => Number(r.id) === resolvedRoomTypeId);
+    if (room) {
+      await activePool.query(
+        `INSERT IGNORE INTO hotel_rooms (id, hotel_id, name, price_per_night, currency, capacity, description, is_active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+        [
+          room.id,
+          room.hotel_id,
+          room.name,
+          room.price_per_night,
+          room.currency || 'USD',
+          room.capacity || 2,
+          room.description,
+          room.is_active ?? 1,
+        ]
+      );
+    } else {
+      const [rows]: any = await activePool.query('SELECT id FROM hotel_rooms WHERE id = ? LIMIT 1', [resolvedRoomTypeId]);
+      if (!Array.isArray(rows) || rows.length === 0) {
+        resolvedRoomTypeId = null;
+      }
+    }
+  }
+
+  return { validHotelId: resolvedHotelId, validRoomTypeId: resolvedRoomTypeId };
+}
+
 async function ensureClientAndAppInMySQL(
   activePool: mysql.Pool,
   clientId?: number | null,
@@ -1572,26 +1691,37 @@ async function ensureClientAndAppInMySQL(
   if (resolvedClientId) {
     const client = store.clients.find(c => Number(c.id) === resolvedClientId);
     if (client) {
-      await activePool.query(
-        `INSERT IGNORE INTO clients (id, client_id, full_name, passport_number, country, phone, whatsapp, email, date_of_birth, address, occupation, notes, google_drive_url, photo_url, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
-        [
-          client.id,
-          client.client_id,
-          client.full_name,
-          client.passport_number,
-          client.country,
-          client.phone,
-          client.whatsapp,
-          client.email,
-          client.date_of_birth,
-          client.address,
-          client.occupation,
-          client.notes,
-          client.google_drive_url,
-          client.photo_url,
-        ]
-      );
+      const insertClient = () =>
+        activePool.query(
+          `INSERT IGNORE INTO clients (id, client_id, full_name, passport_number, country, phone, whatsapp, email, date_of_birth, address, occupation, notes, google_drive_url, photo_url, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+          [
+            client.id,
+            client.client_id,
+            client.full_name,
+            client.passport_number,
+            client.country,
+            client.phone,
+            client.whatsapp,
+            client.email,
+            client.date_of_birth,
+            client.address,
+            client.occupation,
+            client.notes,
+            client.google_drive_url,
+            client.photo_url,
+          ]
+        );
+      try {
+        await insertClient();
+      } catch (err: any) {
+        if (err?.code === 'ER_DATA_TOO_LONG') {
+          await widenClientTextColumns(activePool);
+          await insertClient();
+        } else {
+          throw err;
+        }
+      }
     }
   }
 
@@ -1605,9 +1735,7 @@ async function ensureClientAndAppInMySQL(
           [vt.id, vt.name, vt.description, vt.is_active]
         );
       }
-      const validAssignedUserId = app.assigned_user_id && store.users.some(u => u.id === app.assigned_user_id)
-        ? app.assigned_user_id
-        : null;
+      const validAssignedUserId = resolveValidUserId(app.assigned_user_id);
       await activePool.query(
         `INSERT IGNORE INTO visa_applications (id, application_id, client_id, visa_type_id, status, delivery_date, notes, assigned_user_id, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
@@ -1637,49 +1765,103 @@ async function ensureClientAndAppInMySQL(
   return { validClientId: resolvedClientId, validAppId: resolvedAppId };
 }
 
+interface MySQLWriteOptions {
+  fireAndForget?: boolean;
+  label?: string;
+}
+
 /**
- * Executes a MySQL write operation in a serialized non-blocking write-through pipeline.
- * Automatically reconnects and retries once on transient connection drops so writes are never silently lost.
+ * Executes a MySQL write operation in a serialized durable pipeline.
+ * Automatically reconnects and retries up to 3 times with backoff on transient connection/lock errors.
+ * Unless fireAndForget is true (activity logs / last login), callers await this promise so HTTP responses
+ * only succeed after MySQL confirms the write — preventing silent data loss and background-sync rollbacks.
  */
-function runMySQLWrite(task: (activePool: mysql.Pool) => Promise<any>): void {
+export function runMySQLWrite(
+  task: (activePool: mysql.Pool) => Promise<any>,
+  options: MySQLWriteOptions = {}
+): Promise<void> {
   lastLocalMutationTime = Date.now();
-  if (!pool) return;
+  if (!pool) return Promise.resolve();
   const activePool = pool;
-  const p = writePipelineChain.then(async () => {
-    try {
-      if (!isConnectedToMySQL) {
-        const reconnected = await probeMySQLConnection(true);
-        if (!reconnected) return;
-      }
-      await task(activePool);
-      isConnectedToMySQL = true;
-      connectionError = null;
-    } catch (err: any) {
-      if (isTransientMySQLError(err)) {
-        console.warn('[MySQL Write Pipeline] Transient error, reconnecting & retrying once:', err?.message || err);
-        isConnectedToMySQL = false;
-        connectionError = err?.message || String(err);
-        try {
+  const label = options.label || 'mutation';
+  const maxAttempts = 3;
+  const retryDelaysMs = [250, 750];
+
+  const executionPromise = writePipelineChain.then(async () => {
+    let lastErr: any = null;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        if (!isConnectedToMySQL) {
           const reconnected = await probeMySQLConnection(true);
-          if (reconnected) {
-            await task(activePool);
-            isConnectedToMySQL = true;
-            connectionError = null;
-            return;
+          if (!reconnected) {
+            const connErr: any = new Error('Database connection temporarily unavailable. Please try again.');
+            connErr.code = 'DB_UNAVAILABLE';
+            connErr.status = 503;
+            connErr.expose = true;
+            throw connErr;
           }
-        } catch (retryErr: any) {
-          console.error('[MySQL Write Pipeline Retry Failed]:', retryErr?.message || retryErr);
-          return;
         }
+        await task(activePool);
+        isConnectedToMySQL = true;
+        connectionError = null;
+        lastLocalMutationTime = Date.now();
+        return;
+      } catch (err: any) {
+        lastErr = err;
+        const transient = isTransientMySQLError(err) || err?.code === 'DB_UNAVAILABLE';
+        if (transient) {
+          isConnectedToMySQL = false;
+          connectionError = err?.message || String(err);
+          if (attempt < maxAttempts) {
+            const delayMs = retryDelaysMs[attempt - 1] ?? 750;
+            console.warn(
+              `[MySQL Write Pipeline] Transient error on ${label} (attempt ${attempt}/${maxAttempts}), retrying in ${delayMs}ms:`,
+              err?.code || err?.message || err
+            );
+            await new Promise((r) => setTimeout(r, delayMs));
+            continue;
+          }
+        }
+        break;
       }
-      console.error('[MySQL Write Pipeline Error]:', err?.message || err);
     }
+
+    console.error(`[MySQL Write Pipeline Error] (${label}):`, lastErr?.code || '', lastErr?.message || lastErr);
+
+    if (options.fireAndForget) {
+      return;
+    }
+
+    // Trigger a forced resync so in-memory store stays consistent with MySQL after a rejected write
+    if (isConnectedToMySQL) {
+      void syncFromMySQL(true).catch(() => {});
+    }
+
+    if (lastErr?.expose) {
+      throw lastErr;
+    }
+
+    const wrappedErr: any = new Error(
+      lastErr?.code === 'ER_DUP_ENTRY'
+        ? 'A record with this unique value already exists. Please check and try again.'
+        : 'Could not save changes to the database. Please try again.'
+    );
+    wrappedErr.status = lastErr?.code === 'ER_DUP_ENTRY' ? 409 : isTransientMySQLError(lastErr) ? 503 : 500;
+    wrappedErr.expose = true;
+    throw wrappedErr;
   });
-  writePipelineChain = p;
-  pendingWritePromises.add(p);
-  p.finally(() => {
-    pendingWritePromises.delete(p);
-  });
+
+  // Never allow one failed write to poison subsequent queued writes
+  writePipelineChain = executionPromise.catch(() => {});
+  pendingWritePromises.add(executionPromise);
+  executionPromise
+    .catch(() => {})
+    .finally(() => {
+      pendingWritePromises.delete(executionPromise);
+    });
+
+  return executionPromise;
 }
 
 function recalculateNextIds(): void {
@@ -1917,6 +2099,11 @@ async function syncCoreFromMySQL(): Promise<void> {
   isConnectedToMySQL = true;
   connectionError = null;
 
+  // Never overwrite in-memory store if a local mutation happened while Phase 1 queries were in flight
+  if (lastLocalMutationTime > startMs || pendingWritePromises.size > 0) {
+    return;
+  }
+
   const [u, c, cl, vt, va, t, h, hb, s, fu] = results.map((r) => r.rows);
   applyCoreRowsToStore({ u, c, cl, vt, va, t, h, hb, s, fu });
   recalculateNextIds();
@@ -1981,8 +2168,8 @@ async function syncFromMySQL(force = false): Promise<void> {
     return; // Serve cached in-memory store immediately
   }
 
-  // Wait for any in-flight write-through queries to complete before reading from MySQL
-  if (pendingWritePromises.size > 0) {
+  // Drain ALL in-flight write-through queries (including any chained writes) before reading from MySQL
+  while (pendingWritePromises.size > 0) {
     await Promise.allSettled(Array.from(pendingWritePromises));
   }
 
@@ -2037,8 +2224,8 @@ async function syncFromMySQL(force = false): Promise<void> {
       isConnectedToMySQL = true;
       connectionError = null;
 
-      // If a local write occurred while the SELECT queries were in flight, abort overwriting memory unless forced
-      if (!force && lastLocalMutationTime > syncStart) {
+      // If a local write occurred or is still in flight while SELECT queries ran, abort overwriting memory unless forced
+      if (!force && (lastLocalMutationTime > syncStart || pendingWritePromises.size > 0)) {
         return;
       }
 
@@ -2194,9 +2381,7 @@ export const dbService = {
       created_at: new Date().toISOString(),
     };
     store.users.push(user);
-    saveStore(store);
-
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       const [res]: any = await activePool.query(
         `INSERT INTO users (id, name, email, password_hash, role, is_active, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW())
@@ -2207,9 +2392,10 @@ export const dbService = {
         user.id = res.insertId;
         store.nextIds.users = Math.max(store.nextIds.users, user.id + 1);
       }
-    });
+    }, { label: 'createUser' });
 
-    this.logActivity(creatorId, 'CREATE_USER', 'USER', id, `Created user account: ${user.name} (${user.email}) [Role: ${user.role}]`);
+    saveStore(store);
+    this.logActivity(creatorId, 'CREATE_USER', 'USER', user.id, `Created user account: ${user.name} (${user.email}) [Role: ${user.role}]`);
     return user;
   },
 
@@ -2222,9 +2408,7 @@ export const dbService = {
     if (data.is_active !== undefined) user.is_active = data.is_active;
     if (data.password_hash) user.password_hash = data.password_hash;
 
-    saveStore(store);
-
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       const sets: string[] = [];
       const vals: any[] = [];
       if (data.name !== undefined) { sets.push('name = ?'); vals.push(data.name); }
@@ -2235,10 +2419,19 @@ export const dbService = {
       if (sets.length > 0) {
         sets.push('updated_at = NOW()');
         vals.push(id);
-        await activePool.query(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`, vals);
+        const [res]: any = await activePool.query(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`, vals);
+        if (!res || res.affectedRows === 0) {
+          await activePool.query(
+            `INSERT INTO users (id, name, email, password_hash, role, is_active, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW())
+             ON DUPLICATE KEY UPDATE name = VALUES(name), email = VALUES(email), password_hash = VALUES(password_hash), role = VALUES(role), is_active = VALUES(is_active), updated_at = NOW()`,
+            [user.id, user.name, user.email, user.password_hash, user.role, user.is_active]
+          );
+        }
       }
-    });
+    }, { label: 'updateUser' });
 
+    saveStore(store);
     this.logActivity(updaterId, 'UPDATE_USER', 'USER', id, `Updated user account: ${user.name}`);
     return user;
   },
@@ -2249,9 +2442,9 @@ export const dbService = {
       user.last_login_at = new Date().toISOString();
       saveStore(store);
     }
-    runMySQLWrite(async (activePool) => {
+    void runMySQLWrite(async (activePool) => {
       await activePool.query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [id]);
-    });
+    }, { fireAndForget: true, label: 'updateUserLastLogin' });
   },
 
   async deleteUser(id: number, operatorId: number = 1) {
@@ -2269,12 +2462,12 @@ export const dbService = {
     const idx = store.users.findIndex(u => u.id === id);
     if (idx === -1) return false;
     const [deleted] = store.users.splice(idx, 1);
-    saveStore(store);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await activePool.query('DELETE FROM users WHERE id = ?', [id]);
-    });
+    }, { label: 'deleteUser' });
 
+    saveStore(store);
     this.logActivity(operatorId, 'DELETE_USER', 'USER', id, `Deleted user account: ${deleted.name} (${deleted.email})`);
     return true;
   },
@@ -2648,34 +2841,44 @@ export const dbService = {
       }
     }
 
-    saveStore(store);
+    await runMySQLWrite(async (activePool) => {
+      const insertClient = () =>
+        activePool.query(
+          `INSERT INTO clients (id, client_id, full_name, passport_number, country, phone, whatsapp, email, date_of_birth, address, occupation, notes, google_drive_url, photo_url, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
+           ON DUPLICATE KEY UPDATE
+             client_id = VALUES(client_id), full_name = VALUES(full_name), passport_number = VALUES(passport_number),
+             country = VALUES(country), phone = VALUES(phone), whatsapp = VALUES(whatsapp), email = VALUES(email),
+             date_of_birth = VALUES(date_of_birth), address = VALUES(address), occupation = VALUES(occupation),
+             notes = VALUES(notes), google_drive_url = VALUES(google_drive_url), photo_url = VALUES(photo_url), updated_at = NOW()`,
+          [
+            client.id,
+            client.client_id,
+            client.full_name,
+            client.passport_number,
+            client.country,
+            client.phone,
+            client.whatsapp,
+            client.email,
+            client.date_of_birth,
+            client.address,
+            client.occupation,
+            client.notes,
+            client.google_drive_url,
+            client.photo_url,
+          ]
+        );
 
-    runMySQLWrite(async (activePool) => {
-      await activePool.query(
-        `INSERT INTO clients (id, client_id, full_name, passport_number, country, phone, whatsapp, email, date_of_birth, address, occupation, notes, google_drive_url, photo_url, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
-         ON DUPLICATE KEY UPDATE
-           client_id = VALUES(client_id), full_name = VALUES(full_name), passport_number = VALUES(passport_number),
-           country = VALUES(country), phone = VALUES(phone), whatsapp = VALUES(whatsapp), email = VALUES(email),
-           date_of_birth = VALUES(date_of_birth), address = VALUES(address), occupation = VALUES(occupation),
-           notes = VALUES(notes), google_drive_url = VALUES(google_drive_url), photo_url = VALUES(photo_url), updated_at = NOW()`,
-        [
-          client.id,
-          client.client_id,
-          client.full_name,
-          client.passport_number,
-          client.country,
-          client.phone,
-          client.whatsapp,
-          client.email,
-          client.date_of_birth,
-          client.address,
-          client.occupation,
-          client.notes,
-          client.google_drive_url,
-          client.photo_url,
-        ]
-      );
+      try {
+        await insertClient();
+      } catch (err: any) {
+        if (err?.code === 'ER_DATA_TOO_LONG') {
+          await widenClientTextColumns(activePool);
+          await insertClient();
+        } else {
+          throw err;
+        }
+      }
 
       if (bulkCustomValues.length > 0) {
         const placeholders = bulkCustomValues.map(() => '(?, ?, ?, NOW(), NOW())').join(', ');
@@ -2687,8 +2890,9 @@ export const dbService = {
           flatParams
         );
       }
-    });
+    }, { label: 'createClient' });
 
+    saveStore(store);
     this.logActivity(userId, 'CREATE_CLIENT', 'CLIENT', id, `Registered new client ${client.full_name} (${client.client_id})`);
     return client;
   },
@@ -2738,33 +2942,71 @@ export const dbService = {
       }
     }
 
-    saveStore(store);
+    await runMySQLWrite(async (activePool) => {
+      const executeClientUpdate = async () => {
+        const [res]: any = await activePool.query(
+          `UPDATE clients SET
+            client_id = ?, full_name = ?, passport_number = ?, country = ?,
+            phone = ?, whatsapp = ?, email = ?, date_of_birth = ?,
+            address = ?, occupation = ?, notes = ?, google_drive_url = ?,
+            photo_url = ?, updated_at = NOW()
+           WHERE id = ?`,
+          [
+            client.client_id,
+            client.full_name,
+            client.passport_number,
+            client.country,
+            client.phone,
+            client.whatsapp,
+            client.email,
+            client.date_of_birth,
+            client.address,
+            client.occupation,
+            client.notes,
+            client.google_drive_url,
+            client.photo_url,
+            id,
+          ]
+        );
+        if (!res || res.affectedRows === 0) {
+          await activePool.query(
+            `INSERT INTO clients (id, client_id, full_name, passport_number, country, phone, whatsapp, email, date_of_birth, address, occupation, notes, google_drive_url, photo_url, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
+             ON DUPLICATE KEY UPDATE
+               client_id = VALUES(client_id), full_name = VALUES(full_name), passport_number = VALUES(passport_number),
+               country = VALUES(country), phone = VALUES(phone), whatsapp = VALUES(whatsapp), email = VALUES(email),
+               date_of_birth = VALUES(date_of_birth), address = VALUES(address), occupation = VALUES(occupation),
+               notes = VALUES(notes), google_drive_url = VALUES(google_drive_url), photo_url = VALUES(photo_url), updated_at = NOW()`,
+            [
+              client.id,
+              client.client_id,
+              client.full_name,
+              client.passport_number,
+              client.country,
+              client.phone,
+              client.whatsapp,
+              client.email,
+              client.date_of_birth,
+              client.address,
+              client.occupation,
+              client.notes,
+              client.google_drive_url,
+              client.photo_url,
+            ]
+          );
+        }
+      };
 
-    runMySQLWrite(async (activePool) => {
-      await activePool.query(
-        `UPDATE clients SET
-          client_id = ?, full_name = ?, passport_number = ?, country = ?,
-          phone = ?, whatsapp = ?, email = ?, date_of_birth = ?,
-          address = ?, occupation = ?, notes = ?, google_drive_url = ?,
-          photo_url = ?, updated_at = NOW()
-         WHERE id = ?`,
-        [
-          client.client_id,
-          client.full_name,
-          client.passport_number,
-          client.country,
-          client.phone,
-          client.whatsapp,
-          client.email,
-          client.date_of_birth,
-          client.address,
-          client.occupation,
-          client.notes,
-          client.google_drive_url,
-          client.photo_url,
-          id,
-        ]
-      );
+      try {
+        await executeClientUpdate();
+      } catch (err: any) {
+        if (err?.code === 'ER_DATA_TOO_LONG') {
+          await widenClientTextColumns(activePool);
+          await executeClientUpdate();
+        } else {
+          throw err;
+        }
+      }
 
       if (upsertRows.length > 0) {
         const placeholders = upsertRows.map(() => '(?, ?, ?, NOW(), NOW())').join(', ');
@@ -2782,8 +3024,9 @@ export const dbService = {
           [id, ...deleteFieldIds]
         );
       }
-    });
+    }, { label: 'updateClient' });
 
+    saveStore(store);
     this.logActivity(userId, 'UPDATE_CLIENT', 'CLIENT', id, `Updated profile details for ${client.full_name}`);
     return client;
   },
@@ -2811,12 +3054,12 @@ export const dbService = {
     store.invoice_items = (store.invoice_items || []).filter(it => !clientInvoiceIds.includes(it.invoice_id));
     store.application_status_history = store.application_status_history.filter(h => !relatedAppIds.includes(h.application_id));
 
-    saveStore(store);
-
-    // 2. Execute MySQL deletion in write-through pipeline
-    runMySQLWrite(async () => {
+    // 2. Execute MySQL deletion in durable write-through pipeline
+    await runMySQLWrite(async () => {
       await deleteClientFromMySQL(id, client?.client_id);
-    });
+    }, { label: 'deleteClient' });
+
+    saveStore(store);
 
     const clientName = client?.full_name || 'Client';
     const clientCode = client?.client_id || `#${id}`;
@@ -3030,15 +3273,15 @@ export const dbService = {
     const client = store.clients.find(c => c.id === data.client_id);
     const clientName = client?.full_name || 'Client';
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await ensureClientAndAppInMySQL(activePool, app.client_id, app.id);
       await activePool.query(
         `INSERT INTO application_status_history (id, application_id, old_status, new_status, delivery_date, changed_by_user_id, notes, created_at)
          VALUES (?, ?, NULL, ?, ?, ?, 'Visa application created', NOW())
          ON DUPLICATE KEY UPDATE new_status = VALUES(new_status)`,
-        [histId, app.id, status, deliveryDate, validUserId]
+        [histId, app.id, status, deliveryDate, resolveValidUserId(validUserId)]
       );
-    });
+    }, { label: 'createApplication' });
 
     // If initial status requires a delivery date or has an optional Upcoming Client date, create linked calendar task
     if ((status === 'Online Review Completed' || status === 'Pending Collection') && app.delivery_date) {
@@ -3115,7 +3358,7 @@ export const dbService = {
         return true;
       });
 
-      runMySQLWrite(async (activePool) => {
+      await runMySQLWrite(async (activePool) => {
         await activePool.query(
           `DELETE FROM tasks WHERE (application_id = ? OR client_id = ?) AND title LIKE 'Upcoming Client%'`,
           [id, app.client_id]
@@ -3132,12 +3375,13 @@ export const dbService = {
             removedTaskIds
           ).catch(() => {});
         }
-      });
+      }, { label: 'updateApplicationStatusCleanupTasks' });
     }
 
     const histId = nextEntityId('application_status_history', store.application_status_history);
     const trimmedNotes = notes !== undefined ? notes.trim() : '';
     const historyNote = trimmedNotes ? trimmedNotes : `Status changed from ${oldStatus} to ${newStatus}`;
+    const validChangedByUserId = resolveValidUserId(userId);
 
     // Record history
     store.application_status_history.push({
@@ -3146,24 +3390,35 @@ export const dbService = {
       old_status: oldStatus,
       new_status: newStatus,
       delivery_date: app.delivery_date,
-      changed_by_user_id: userId,
+      changed_by_user_id: validChangedByUserId,
       notes: historyNote,
       created_at: new Date().toISOString(),
     });
 
     const notesToPersist = app.notes ?? null;
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await ensureClientAndAppInMySQL(activePool, app.client_id, id);
       await activePool.query(
         'UPDATE visa_applications SET status = ?, delivery_date = ?, notes = ?, updated_at = NOW() WHERE id = ?',
         [newStatus, app.delivery_date || null, notesToPersist, id]
       );
-      await activePool.query(
-        `INSERT INTO application_status_history (id, application_id, old_status, new_status, delivery_date, changed_by_user_id, notes, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
-         ON DUPLICATE KEY UPDATE new_status = VALUES(new_status), notes = VALUES(notes)`,
-        [histId, id, oldStatus, newStatus, app.delivery_date || null, userId, historyNote]
-      );
+      const insertHistory = () =>
+        activePool.query(
+          `INSERT INTO application_status_history (id, application_id, old_status, new_status, delivery_date, changed_by_user_id, notes, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
+           ON DUPLICATE KEY UPDATE new_status = VALUES(new_status), notes = VALUES(notes)`,
+          [histId, id, oldStatus, newStatus, app.delivery_date || null, validChangedByUserId, historyNote]
+        );
+      try {
+        await insertHistory();
+      } catch (err: any) {
+        if (err?.code === 'ER_DATA_TOO_LONG') {
+          await activePool.query('ALTER TABLE application_status_history MODIFY COLUMN notes TEXT DEFAULT NULL').catch(() => {});
+          await insertHistory();
+        } else {
+          throw err;
+        }
+      }
       if (newStatus === 'Returned') {
         await activePool.query(
           `UPDATE tasks
@@ -3189,7 +3444,7 @@ export const dbService = {
           [id, app.client_id]
         );
       }
-    });
+    }, { label: 'updateApplicationStatus' });
 
     // If status has a collection/delivery date or optional Upcoming Client date, create/update linked task
     if ((newStatus === 'Online Review Completed' || newStatus === 'Pending Collection' || newStatus === 'Rejected') && app.delivery_date) {
@@ -3295,7 +3550,7 @@ export const dbService = {
     if (data.status !== undefined && data.status !== oldStatus) {
       app.status = data.status;
       if (data.status === 'Returned') {
-        runMySQLWrite(async (activePool) => {
+        await runMySQLWrite(async (activePool) => {
           await activePool.query(
             `UPDATE tasks 
              SET status = 'Completed', completed_at = NOW(), updated_at = NOW() 
@@ -3304,7 +3559,7 @@ export const dbService = {
                AND status != 'Completed'`,
             [id, app.client_id]
           );
-        });
+        }, { label: 'updateApplicationCompleteTasks' });
 
         store.tasks.forEach(t => {
           const isFollowUp = (t.title && t.title.startsWith('[Follow-up]')) || (store.follow_ups && store.follow_ups.some(f => Number(f.task_id) === Number(t.id)));
@@ -3319,7 +3574,7 @@ export const dbService = {
           }
         });
       } else if (oldStatus === 'Returned' && data.status !== 'Returned') {
-        runMySQLWrite(async (activePool) => {
+        await runMySQLWrite(async (activePool) => {
           await activePool.query(
             `UPDATE tasks 
              SET status = 'Pending', completed_at = NULL, updated_at = NOW() 
@@ -3328,7 +3583,7 @@ export const dbService = {
                AND status = 'Completed'`,
             [id, app.client_id]
           );
-        });
+        }, { label: 'updateApplicationReopenTasks' });
 
         store.tasks.forEach(t => {
           const isFollowUp = (t.title && t.title.startsWith('[Follow-up]')) || (store.follow_ups && store.follow_ups.some(f => Number(f.task_id) === Number(t.id)));
@@ -3391,7 +3646,7 @@ export const dbService = {
       });
 
       if (removedTaskIds.length > 0 || statusChanged) {
-        runMySQLWrite(async (activePool) => {
+        await runMySQLWrite(async (activePool) => {
           await activePool.query(
             `DELETE FROM tasks WHERE (application_id = ? OR client_id = ?) AND title LIKE 'Upcoming Client%'`,
             [id, app.client_id]
@@ -3408,7 +3663,7 @@ export const dbService = {
               removedTaskIds
             ).catch(() => {});
           }
-        });
+        }, { label: 'updateApplicationCleanupTasks' });
       }
     }
 
@@ -3426,15 +3681,16 @@ export const dbService = {
 
     app.updated_at = new Date().toISOString();
 
-    saveStore(store);
-
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await ensureClientAndAppInMySQL(activePool, app.client_id, id);
+      const validAssignedUserId = resolveValidUserId(app.assigned_user_id);
       await activePool.query(
         `UPDATE visa_applications SET status = ?, visa_type_id = ?, assigned_user_id = ?, notes = ?, delivery_date = ?, updated_at = NOW() WHERE id = ?`,
-        [app.status, app.visa_type_id, app.assigned_user_id || null, app.notes || null, app.delivery_date || null, id]
+        [app.status, app.visa_type_id, validAssignedUserId, app.notes || null, app.delivery_date || null, id]
       );
-    });
+    }, { label: 'updateApplication' });
+
+    saveStore(store);
 
     if (visaTypeChanged) {
       const oldVtName = store.visa_types.find(v => Number(v.id) === Number(oldVisaTypeId))?.name || `Type #${oldVisaTypeId}`;
@@ -3473,13 +3729,21 @@ export const dbService = {
       if (validAssignedUserId) {
         existingTask.assigned_user_id = validAssignedUserId;
       }
-      runMySQLWrite(async (activePool) => {
-        await ensureClientAndAppInMySQL(activePool, app.client_id, app.id);
-        await activePool.query(
+      await runMySQLWrite(async (activePool) => {
+        const { validClientId, validAppId } = await ensureClientAndAppInMySQL(activePool, app.client_id, app.id);
+        const [res]: any = await activePool.query(
           'UPDATE tasks SET due_date = ?, status = ?, completed_at = ?, assigned_user_id = COALESCE(?, assigned_user_id), updated_at = NOW() WHERE id = ?',
           [app.delivery_date, existingTask.status, null, validAssignedUserId, existingTask.id]
         );
-      });
+        if (!res || res.affectedRows === 0) {
+          await activePool.query(
+            `INSERT INTO tasks (id, title, description, client_id, application_id, assigned_user_id, due_date, priority, status, is_delivery_task, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NOW(), NOW())
+             ON DUPLICATE KEY UPDATE due_date = VALUES(due_date), status = VALUES(status), updated_at = NOW()`,
+            [existingTask.id, existingTask.title, existingTask.description, validClientId, validAppId, validAssignedUserId, app.delivery_date, existingTask.priority || 'Normal', existingTask.status]
+          );
+        }
+      }, { label: 'syncUpcomingTaskUpdate' });
       this.logActivity(userId, 'UPDATE_TASK', 'TASK', existingTask.id, `Updated upcoming client date to ${app.delivery_date} for task "${existingTask.title}"`);
     } else {
       const taskId = nextEntityId('tasks', store.tasks);
@@ -3501,7 +3765,7 @@ export const dbService = {
       };
       store.tasks.push(newTask);
 
-      runMySQLWrite(async (activePool) => {
+      await runMySQLWrite(async (activePool) => {
         const { validClientId, validAppId } = await ensureClientAndAppInMySQL(activePool, app.client_id, app.id);
         await activePool.query(
           `INSERT INTO tasks (id, title, description, client_id, application_id, assigned_user_id, due_date, priority, status, is_delivery_task, created_at, updated_at)
@@ -3517,7 +3781,7 @@ export const dbService = {
             app.delivery_date,
           ]
         );
-      });
+      }, { label: 'syncUpcomingTaskCreate' });
 
       this.logActivity(userId, 'CREATE_TASK', 'TASK', taskId, `Auto-created upcoming client task "${taskTitle}" on ${app.delivery_date}`);
     }
@@ -3558,13 +3822,21 @@ export const dbService = {
       if (validAssignedUserId) {
         existingTask.assigned_user_id = validAssignedUserId;
       }
-      runMySQLWrite(async (activePool) => {
-        const { validAppId } = await ensureClientAndAppInMySQL(activePool, app.client_id, app.id);
-        await activePool.query(
+      await runMySQLWrite(async (activePool) => {
+        const { validClientId, validAppId } = await ensureClientAndAppInMySQL(activePool, app.client_id, app.id);
+        const [res]: any = await activePool.query(
           'UPDATE tasks SET title = ?, description = ?, due_date = ?, application_id = COALESCE(?, application_id), is_delivery_task = 1, status = ?, completed_at = ?, assigned_user_id = COALESCE(?, assigned_user_id), updated_at = NOW() WHERE id = ?',
           [taskTitle, taskDesc, app.delivery_date, validAppId, existingTask.status, existingTask.completed_at ? new Date(existingTask.completed_at) : null, validAssignedUserId, existingTask.id]
         );
-      });
+        if (!res || res.affectedRows === 0) {
+          await activePool.query(
+            `INSERT INTO tasks (id, title, description, client_id, application_id, assigned_user_id, due_date, priority, status, is_delivery_task, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'High', ?, 1, NOW(), NOW())
+             ON DUPLICATE KEY UPDATE title = VALUES(title), description = VALUES(description), due_date = VALUES(due_date), status = VALUES(status), updated_at = NOW()`,
+            [existingTask.id, taskTitle, taskDesc, validClientId, validAppId, validAssignedUserId, app.delivery_date, existingTask.status]
+          );
+        }
+      }, { label: 'syncDeliveryTaskUpdate' });
       this.logActivity(userId, 'UPDATE_TASK', 'TASK', existingTask.id, `Updated task "${existingTask.title}" scheduled on ${app.delivery_date}`);
     } else {
       const taskId = nextEntityId('tasks', store.tasks);
@@ -3585,7 +3857,7 @@ export const dbService = {
       };
       store.tasks.push(newTask);
 
-      runMySQLWrite(async (activePool) => {
+      await runMySQLWrite(async (activePool) => {
         const { validClientId, validAppId } = await ensureClientAndAppInMySQL(activePool, app.client_id, app.id);
         await activePool.query(
           `INSERT INTO tasks (id, title, description, client_id, application_id, assigned_user_id, due_date, priority, status, is_delivery_task, created_at, updated_at)
@@ -3601,7 +3873,7 @@ export const dbService = {
             app.delivery_date,
           ]
         );
-      });
+      }, { label: 'syncDeliveryTaskCreate' });
 
       this.logActivity(userId, 'CREATE_TASK', 'TASK', taskId, `Auto-created task "${taskTitle}" on ${app.delivery_date}`);
     }
@@ -3619,14 +3891,14 @@ export const dbService = {
     // Remove tasks linked to this application
     store.tasks = store.tasks.filter(t => Number(t.application_id) !== Number(id));
 
-    saveStore(store);
-
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await activePool.query('DELETE FROM application_status_history WHERE application_id = ?', [id]).catch(() => {});
       await activePool.query('DELETE FROM comments WHERE application_id = ?', [id]).catch(() => {});
       await activePool.query('DELETE FROM tasks WHERE application_id = ?', [id]).catch(() => {});
       await activePool.query('DELETE FROM visa_applications WHERE id = ?', [id]);
-    });
+    }, { label: 'deleteApplication' });
+
+    saveStore(store);
 
     this.logActivity(userId, 'DELETE_APPLICATION', 'APPLICATION', id, `Deleted visa application ${app.application_id}`);
     return true;
@@ -3691,7 +3963,7 @@ export const dbService = {
 
     if (storeModified) {
       saveStore(store);
-      runMySQLWrite(async (activePool) => {
+      void runMySQLWrite(async (activePool) => {
         if (clearedAppIds.length > 0) {
           await activePool.query(
             `UPDATE visa_applications SET delivery_date = NULL WHERE id IN (${clearedAppIds.map(() => '?').join(',')})`,
@@ -3710,7 +3982,7 @@ export const dbService = {
             reopenedTaskIds
           ).catch(() => {});
         }
-      });
+      }, { fireAndForget: true, label: 'cleanupStaleUpcomingTasks' });
     }
   },
 
@@ -3841,9 +4113,7 @@ export const dbService = {
       updated_at: now,
     };
     store.tasks.push(task);
-    saveStore(store);
-
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       const { validClientId, validAppId } = await ensureClientAndAppInMySQL(activePool, task.client_id, task.application_id);
       await activePool.query(
         `INSERT INTO tasks (id, title, description, client_id, application_id, assigned_user_id, due_date, priority, status, is_delivery_task, created_at, updated_at)
@@ -3862,8 +4132,9 @@ export const dbService = {
           task.priority,
         ]
       );
-    });
+    }, { label: 'createTask' });
 
+    saveStore(store);
     this.logActivity(userId, 'CREATE_TASK', 'TASK', id, `Created task: ${task.title}`);
     return task;
   },
@@ -3956,11 +4227,10 @@ export const dbService = {
       linkedFollowUp.updated_at = new Date().toISOString();
     }
 
-    saveStore(store);
-
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       const { validClientId, validAppId } = await ensureClientAndAppInMySQL(activePool, task.client_id, task.application_id);
-      await activePool.query(
+      const validAssignedUserId = resolveValidUserId(task.assigned_user_id);
+      const [res]: any = await activePool.query(
         `UPDATE tasks SET
           title = ?, description = ?, client_id = ?, application_id = ?,
           assigned_user_id = ?, due_date = ?, priority = ?, status = ?,
@@ -3971,7 +4241,7 @@ export const dbService = {
           task.description,
           validClientId,
           validAppId,
-          task.assigned_user_id,
+          validAssignedUserId,
           task.due_date,
           task.priority,
           task.status,
@@ -3979,6 +4249,28 @@ export const dbService = {
           id,
         ]
       );
+      if (!res || res.affectedRows === 0) {
+        await activePool.query(
+          `INSERT INTO tasks (id, title, description, client_id, application_id, assigned_user_id, due_date, priority, status, is_delivery_task, completed_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
+           ON DUPLICATE KEY UPDATE
+             title = VALUES(title), description = VALUES(description), due_date = VALUES(due_date),
+             priority = VALUES(priority), status = VALUES(status), completed_at = VALUES(completed_at), updated_at = NOW()`,
+          [
+            task.id,
+            task.title,
+            task.description,
+            validClientId,
+            validAppId,
+            validAssignedUserId,
+            task.due_date,
+            task.priority,
+            task.status,
+            task.is_delivery_task || 0,
+            task.completed_at ? new Date(task.completed_at) : null,
+          ]
+        );
+      }
 
       if (linkedFollowUp) {
         await activePool.query(
@@ -3992,8 +4284,9 @@ export const dbService = {
           ]
         ).catch(() => {});
       }
-    });
+    }, { label: 'updateTask' });
 
+    saveStore(store);
     this.logActivity(userId, 'UPDATE_TASK', 'TASK', id, `Updated task: ${task.title} (${task.status})`);
     return task;
   },
@@ -4045,9 +4338,7 @@ export const dbService = {
       }
     }
 
-    saveStore(store);
-
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       if (task && isDeliveryOrUpcomingTask) {
         if (task.application_id) {
           await activePool.query('UPDATE visa_applications SET delivery_date = NULL WHERE id = ?', [task.application_id]).catch(() => {});
@@ -4058,7 +4349,9 @@ export const dbService = {
       await activePool.query('UPDATE hotel_bookings SET checkout_task_id = NULL WHERE checkout_task_id = ?', [id]).catch(() => {});
       await activePool.query('UPDATE follow_ups SET task_id = NULL WHERE task_id = ?', [id]).catch(() => {});
       await activePool.query('DELETE FROM tasks WHERE id = ?', [id]);
-    });
+    }, { label: 'deleteTask' });
+
+    saveStore(store);
 
     if (task) {
       this.logActivity(userId, 'DELETE_TASK', 'TASK', id, `Deleted task: ${task.title}`);
@@ -4098,18 +4391,18 @@ export const dbService = {
       created_at: now,
     };
     store.comments.push(comment);
-    saveStore(store);
-
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       const { validClientId, validAppId } = await ensureClientAndAppInMySQL(activePool, comment.client_id, comment.application_id);
+      const validCommentUserId = resolveValidUserId(comment.user_id) || store.users[0]?.id || 1;
       await activePool.query(
         `INSERT INTO comments (id, client_id, application_id, user_id, message, created_at)
          VALUES (?, ?, ?, ?, ?, NOW())
          ON DUPLICATE KEY UPDATE message = VALUES(message)`,
-        [comment.id, validClientId, validAppId, comment.user_id, comment.message]
+        [comment.id, validClientId, validAppId, validCommentUserId, comment.message]
       );
-    });
+    }, { label: 'createComment' });
 
+    saveStore(store);
     const author = store.users.find(u => u.id === data.user_id);
     this.logActivity(data.user_id, 'ADD_COMMENT', 'CLIENT', data.client_id, `Internal note added by ${author?.name || 'Staff'}`);
     return {
@@ -4133,15 +4426,25 @@ export const dbService = {
     }
 
     comment.message = trimmed;
-    saveStore(store);
 
-    runMySQLWrite(async (activePool) => {
-      await activePool.query(
+    await runMySQLWrite(async (activePool) => {
+      const [res]: any = await activePool.query(
         'UPDATE comments SET message = ? WHERE id = ?',
         [comment.message, comment.id]
       );
-    });
+      if (!res || res.affectedRows === 0) {
+        const { validClientId, validAppId } = await ensureClientAndAppInMySQL(activePool, comment.client_id, comment.application_id);
+        const validCommentUserId = resolveValidUserId(comment.user_id) || store.users[0]?.id || 1;
+        await activePool.query(
+          `INSERT INTO comments (id, client_id, application_id, user_id, message, created_at)
+           VALUES (?, ?, ?, ?, ?, NOW())
+           ON DUPLICATE KEY UPDATE message = VALUES(message)`,
+          [comment.id, validClientId, validAppId, validCommentUserId, comment.message]
+        );
+      }
+    }, { label: 'updateComment' });
 
+    saveStore(store);
     const author = store.users.find(u => u.id === comment.user_id);
     const editor = store.users.find(u => u.id === userId);
     this.logActivity(
@@ -4164,11 +4467,12 @@ export const dbService = {
     if (idx === -1) return false;
 
     const [deleted] = store.comments.splice(idx, 1);
-    saveStore(store);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await activePool.query('DELETE FROM comments WHERE id = ?', [deleted.id]);
-    });
+    }, { label: 'deleteComment' });
+
+    saveStore(store);
 
     const actor = store.users.find(u => u.id === userId);
     this.logActivity(
@@ -4213,9 +4517,7 @@ export const dbService = {
     };
 
     store.client_custom_fields.push(field);
-    saveStore(store);
-
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await activePool.query(
         `INSERT INTO client_custom_fields (id, field_name, field_label, field_type, field_options, is_required, is_active, display_order, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, 1, ?, NOW(), NOW())
@@ -4225,8 +4527,9 @@ export const dbService = {
            display_order = VALUES(display_order), updated_at = NOW()`,
         [field.id, field.field_name, field.field_label, field.field_type, field.field_options, field.is_required, field.display_order]
       );
-    });
+    }, { label: 'createCustomField' });
 
+    saveStore(store);
     this.logActivity(userId, 'CREATE_CUSTOM_FIELD', 'SETTINGS', field.id, `Added custom client field "${field.field_label}"`);
     return field;
   },
@@ -4241,15 +4544,22 @@ export const dbService = {
     if (data.is_active !== undefined) field.is_active = data.is_active;
     if (data.display_order !== undefined) field.display_order = data.display_order;
 
-    saveStore(store);
-
-    runMySQLWrite(async (activePool) => {
-      await activePool.query(
+    await runMySQLWrite(async (activePool) => {
+      const [res]: any = await activePool.query(
         `UPDATE client_custom_fields SET field_label = ?, field_type = ?, field_options = ?, is_required = ?, is_active = ?, display_order = ?, updated_at = NOW() WHERE id = ?`,
         [field.field_label, field.field_type, field.field_options, field.is_required, field.is_active, field.display_order, id]
       );
-    });
+      if (!res || res.affectedRows === 0) {
+        await activePool.query(
+          `INSERT INTO client_custom_fields (id, field_name, field_label, field_type, field_options, is_required, is_active, display_order, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
+           ON DUPLICATE KEY UPDATE field_label = VALUES(field_label), field_type = VALUES(field_type), field_options = VALUES(field_options), is_required = VALUES(is_required), is_active = VALUES(is_active), display_order = VALUES(display_order), updated_at = NOW()`,
+          [field.id, field.field_name, field.field_label, field.field_type, field.field_options, field.is_required, field.is_active, field.display_order]
+        );
+      }
+    }, { label: 'updateCustomField' });
 
+    saveStore(store);
     this.logActivity(userId, 'UPDATE_CUSTOM_FIELD', 'SETTINGS', id, `Updated custom field "${field.field_label}"`);
     return field;
   },
@@ -4259,13 +4569,13 @@ export const dbService = {
     if (idx === -1) return false;
     const [field] = store.client_custom_fields.splice(idx, 1);
     store.client_custom_field_values = store.client_custom_field_values.filter(v => v.field_id !== id);
-    saveStore(store);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await activePool.query('DELETE FROM client_custom_field_values WHERE field_id = ?', [id]);
       await activePool.query('DELETE FROM client_custom_fields WHERE id = ?', [id]);
-    });
+    }, { label: 'deleteCustomField' });
 
+    saveStore(store);
     this.logActivity(userId, 'DELETE_CUSTOM_FIELD', 'SETTINGS', id, `Deleted custom field "${field.field_label}"`);
     return true;
   },
@@ -4296,9 +4606,8 @@ export const dbService = {
     };
 
     store.visa_types.push(vt);
-    saveStore(store, true);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       try {
         await activePool.query(
           `INSERT INTO visa_types (id, name, description, is_active, display_order, created_at, updated_at)
@@ -4319,8 +4628,9 @@ export const dbService = {
           throw err;
         }
       }
-    });
+    }, { label: 'createVisaType' });
 
+    saveStore(store, true);
     this.logActivity(userId, 'CREATE_VISA_TYPE', 'SETTINGS', vt.id, `Added visa type "${vt.name}"`);
     return vt;
   },
@@ -4333,27 +4643,34 @@ export const dbService = {
     if (data.is_active !== undefined) vt.is_active = Number(data.is_active);
     if (data.display_order !== undefined) vt.display_order = Number(data.display_order);
 
-    saveStore(store, true);
-
-    runMySQLWrite(async (activePool) => {
-      try {
-        await activePool.query(
+    await runMySQLWrite(async (activePool) => {
+      const doUpdate = async () => {
+        const [res]: any = await activePool.query(
           'UPDATE visa_types SET name = ?, description = ?, is_active = ?, display_order = ?, updated_at = NOW() WHERE id = ?',
           [vt.name, vt.description, vt.is_active, vt.display_order ?? vt.id, id]
         );
+        if (!res || res.affectedRows === 0) {
+          await activePool.query(
+            `INSERT INTO visa_types (id, name, description, is_active, display_order, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, NOW(), NOW())
+             ON DUPLICATE KEY UPDATE name = VALUES(name), description = VALUES(description), is_active = VALUES(is_active), display_order = VALUES(display_order), updated_at = NOW()`,
+            [vt.id, vt.name, vt.description, vt.is_active, vt.display_order ?? vt.id]
+          );
+        }
+      };
+      try {
+        await doUpdate();
       } catch (err: any) {
         if (err?.code === 'ER_BAD_FIELD_ERROR') {
           await activePool.query('ALTER TABLE visa_types ADD COLUMN display_order INT NOT NULL DEFAULT 0').catch(() => {});
-          await activePool.query(
-            'UPDATE visa_types SET name = ?, description = ?, is_active = ?, display_order = ?, updated_at = NOW() WHERE id = ?',
-            [vt.name, vt.description, vt.is_active, vt.display_order ?? vt.id, id]
-          );
+          await doUpdate();
         } else {
           throw err;
         }
       }
-    });
+    }, { label: 'updateVisaType' });
 
+    saveStore(store, true);
     this.logActivity(userId, 'UPDATE_VISA_TYPE', 'SETTINGS', id, `Updated visa type "${vt.name}"`);
     return vt;
   },
@@ -4382,9 +4699,8 @@ export const dbService = {
         (a.display_order ?? a.id) - (b.display_order ?? b.id) ||
         a.id - b.id
     );
-    saveStore(store, true);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       try {
         for (const vt of store.visa_types) {
           await activePool.query(
@@ -4405,8 +4721,9 @@ export const dbService = {
           throw err;
         }
       }
-    });
+    }, { label: 'reorderVisaTypes' });
 
+    saveStore(store, true);
     this.logActivity(userId, 'REORDER_VISA_TYPES', 'SETTINGS', 0, `Rearranged China visa types order`);
     return this.getVisaTypes(false);
   },
@@ -4422,12 +4739,12 @@ export const dbService = {
     }
 
     const [vt] = store.visa_types.splice(idx, 1);
-    saveStore(store, true);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await activePool.query('DELETE FROM visa_types WHERE id = ?', [id]);
-    });
+    }, { label: 'deleteVisaType' });
 
+    saveStore(store, true);
     this.logActivity(userId, 'DELETE_VISA_TYPE', 'SETTINGS', id, `Deleted visa type "${vt.name}"`);
     return true;
   },
@@ -4454,17 +4771,17 @@ export const dbService = {
     };
 
     store.countries.push(country);
-    saveStore(store);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await activePool.query(
         `INSERT INTO countries (id, name, code, is_active, display_order, created_at, updated_at)
          VALUES (?, ?, ?, 1, ?, NOW(), NOW())
          ON DUPLICATE KEY UPDATE name = VALUES(name), code = VALUES(code), display_order = VALUES(display_order), updated_at = NOW()`,
         [country.id, country.name, country.code, country.display_order]
       );
-    });
+    }, { label: 'createCountry' });
 
+    saveStore(store);
     this.logActivity(userId, 'CREATE_COUNTRY', 'SETTINGS', country.id, `Added country "${country.name}"`);
     return country;
   },
@@ -4478,15 +4795,22 @@ export const dbService = {
     if (data.is_active !== undefined) country.is_active = data.is_active;
     if (data.display_order !== undefined) country.display_order = data.display_order;
 
-    saveStore(store);
-
-    runMySQLWrite(async (activePool) => {
-      await activePool.query(
+    await runMySQLWrite(async (activePool) => {
+      const [res]: any = await activePool.query(
         'UPDATE countries SET name = ?, code = ?, is_active = ?, display_order = ?, updated_at = NOW() WHERE id = ?',
         [country.name, country.code, country.is_active, country.display_order, id]
       );
-    });
+      if (!res || res.affectedRows === 0) {
+        await activePool.query(
+          `INSERT INTO countries (id, name, code, is_active, display_order, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, NOW(), NOW())
+           ON DUPLICATE KEY UPDATE name = VALUES(name), code = VALUES(code), is_active = VALUES(is_active), display_order = VALUES(display_order), updated_at = NOW()`,
+          [country.id, country.name, country.code, country.is_active, country.display_order]
+        );
+      }
+    }, { label: 'updateCountry' });
 
+    saveStore(store);
     this.logActivity(userId, 'UPDATE_COUNTRY', 'SETTINGS', id, `Updated country "${country.name}"`);
     return country;
   },
@@ -4496,12 +4820,12 @@ export const dbService = {
     const idx = store.countries.findIndex(c => c.id === id);
     if (idx === -1) return false;
     const [c] = store.countries.splice(idx, 1);
-    saveStore(store);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await activePool.query('DELETE FROM countries WHERE id = ?', [id]);
-    });
+    }, { label: 'deleteCountry' });
 
+    saveStore(store);
     this.logActivity(userId, 'DELETE_COUNTRY', 'SETTINGS', id, `Deleted country "${c.name}"`);
     return true;
   },
@@ -4520,7 +4844,7 @@ export const dbService = {
     return list.sort((a, b) => Number(a.id) - Number(b.id));
   },
 
-  persistRequirementTagsToSettings() {
+  async persistRequirementTagsToSettings() {
     const serialized = JSON.stringify(store.visa_requirement_tags || []);
     const now = new Date().toISOString();
     if (!Array.isArray(store.settings)) store.settings = [];
@@ -4536,16 +4860,17 @@ export const dbService = {
         updated_at: now,
       });
     }
-    saveStore(store, true);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await activePool.query(
         `INSERT INTO settings (setting_key, setting_value, updated_at)
          VALUES (?, ?, NOW())
          ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()`,
         ['visa_requirement_tags_json', serialized]
       );
-    });
+    }, { label: 'persistRequirementTags' });
+
+    saveStore(store, true);
   },
 
   async createRequirementTag(
@@ -4589,7 +4914,7 @@ export const dbService = {
     };
 
     store.visa_requirement_tags.push(tag);
-    this.persistRequirementTagsToSettings();
+    await this.persistRequirementTagsToSettings();
     this.logActivity(
       userId,
       'CREATE_REQUIREMENT_TAG',
@@ -4636,7 +4961,7 @@ export const dbService = {
     }
     tag.updated_at = new Date().toISOString();
 
-    this.persistRequirementTagsToSettings();
+    await this.persistRequirementTagsToSettings();
     this.logActivity(
       userId,
       'UPDATE_REQUIREMENT_TAG',
@@ -4652,7 +4977,7 @@ export const dbService = {
     const idx = store.visa_requirement_tags.findIndex(t => Number(t.id) === Number(id));
     if (idx === -1) return false;
     const [removed] = store.visa_requirement_tags.splice(idx, 1);
-    this.persistRequirementTagsToSettings();
+    await this.persistRequirementTagsToSettings();
     this.logActivity(
       userId,
       'DELETE_REQUIREMENT_TAG',
@@ -4683,9 +5008,10 @@ export const dbService = {
   },
 
   logActivity(userId: number | null, action: string, entityType: string, entityId: number | null, details: string) {
+    const validUserId = resolveValidUserId(userId);
     const log: ActivityLog = {
       id: nextEntityId('activity_logs', store.activity_logs),
-      user_id: userId,
+      user_id: validUserId,
       action,
       entity_type: entityType,
       entity_id: entityId,
@@ -4697,12 +5023,12 @@ export const dbService = {
     if (store.activity_logs.length > 500) {
       store.activity_logs.pop();
     }
-    runMySQLWrite(async (activePool) => {
+    void runMySQLWrite(async (activePool) => {
       await activePool.query(
         'INSERT INTO activity_logs (user_id, action, entity_type, entity_id, details, created_at) VALUES (?, ?, ?, ?, ?, NOW())',
-        [userId || null, action, entityType, entityId || null, details]
+        [validUserId, action, entityType, entityId || null, details]
       );
-    });
+    }, { fireAndForget: true, label: 'logActivity' });
   },
 
   // --------------------------------------------------------------------------
@@ -4767,9 +5093,8 @@ export const dbService = {
     };
 
     store.hotels.push(hotel);
-    saveStore(store);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await activePool.query(
         `INSERT INTO hotels (id, name, city, address, star_rating, phone, email, notes, is_active, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, NOW(), NOW())
@@ -4779,8 +5104,9 @@ export const dbService = {
            notes = VALUES(notes), updated_at = NOW()`,
         [hotel.id, hotel.name, hotel.city, hotel.address, hotel.star_rating, hotel.phone, hotel.email, hotel.notes]
       );
-    });
+    }, { label: 'createHotel' });
 
+    saveStore(store);
     this.logActivity(userId, 'CREATE_HOTEL', 'HOTEL', hotel.id, `Added hotel partner "${hotel.name}" in ${hotel.city || 'unspecified city'}`);
     return this.getHotelById(hotel.id);
   },
@@ -4799,15 +5125,22 @@ export const dbService = {
     if (data.is_active !== undefined) hotel.is_active = data.is_active;
     hotel.updated_at = new Date().toISOString();
 
-    saveStore(store);
-
-    runMySQLWrite(async (activePool) => {
-      await activePool.query(
+    await runMySQLWrite(async (activePool) => {
+      const [res]: any = await activePool.query(
         `UPDATE hotels SET name = ?, city = ?, address = ?, star_rating = ?, phone = ?, email = ?, notes = ?, is_active = ?, updated_at = NOW() WHERE id = ?`,
         [hotel.name, hotel.city, hotel.address, hotel.star_rating, hotel.phone, hotel.email, hotel.notes, hotel.is_active, id]
       );
-    });
+      if (!res || res.affectedRows === 0) {
+        await activePool.query(
+          `INSERT INTO hotels (id, name, city, address, star_rating, phone, email, notes, is_active, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
+           ON DUPLICATE KEY UPDATE name = VALUES(name), city = VALUES(city), address = VALUES(address), star_rating = VALUES(star_rating), phone = VALUES(phone), email = VALUES(email), notes = VALUES(notes), is_active = VALUES(is_active), updated_at = NOW()`,
+          [hotel.id, hotel.name, hotel.city, hotel.address, hotel.star_rating, hotel.phone, hotel.email, hotel.notes, hotel.is_active]
+        );
+      }
+    }, { label: 'updateHotel' });
 
+    saveStore(store);
     this.logActivity(userId, 'UPDATE_HOTEL', 'HOTEL', id, `Updated hotel "${hotel.name}"`);
     return this.getHotelById(id);
   },
@@ -4836,9 +5169,7 @@ export const dbService = {
       store.tasks = store.tasks.filter(t => !(taskIdSet.has(t.id) && t.status === 'Pending'));
     }
 
-    saveStore(store);
-
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       if (removedCheckoutTaskIds.length > 0) {
         const placeholders = removedCheckoutTaskIds.map(() => '?').join(',');
         await activePool.query(
@@ -4848,9 +5179,10 @@ export const dbService = {
       }
       await activePool.query('DELETE FROM hotel_bookings WHERE hotel_id = ?', [id]).catch(() => {});
       await activePool.query('DELETE FROM hotel_rooms WHERE hotel_id = ?', [id]).catch(() => {});
-      await activePool.query('DELETE FROM hotels WHERE id = ?', [id]).catch(() => {});
-    });
+      await activePool.query('DELETE FROM hotels WHERE id = ?', [id]);
+    }, { label: 'deleteHotel' });
 
+    saveStore(store);
     this.logActivity(userId, 'DELETE_HOTEL', 'HOTEL', id, `Deleted hotel "${deleted.name}"`);
     return true;
   },
@@ -4885,9 +5217,9 @@ export const dbService = {
     };
 
     store.hotel_rooms.push(room);
-    saveStore(store);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
+      await ensureHotelAndRoomInMySQL(activePool, room.hotel_id, null);
       await activePool.query(
         `INSERT INTO hotel_rooms (id, hotel_id, name, price_per_night, currency, capacity, description, is_active, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, 1, NOW(), NOW())
@@ -4896,8 +5228,9 @@ export const dbService = {
            capacity = VALUES(capacity), description = VALUES(description), updated_at = NOW()`,
         [room.id, room.hotel_id, room.name, room.price_per_night, room.currency, room.capacity, room.description]
       );
-    });
+    }, { label: 'createHotelRoom' });
 
+    saveStore(store);
     const hotel = store.hotels.find(h => h.id === hotelId);
     this.logActivity(userId, 'CREATE_HOTEL_ROOM', 'HOTEL', hotelId, `Added room type "${room.name}" to hotel "${hotel?.name || 'Hotel'}"`);
     return room;
@@ -4915,15 +5248,23 @@ export const dbService = {
     if (data.is_active !== undefined) room.is_active = data.is_active;
     room.updated_at = new Date().toISOString();
 
-    saveStore(store);
-
-    runMySQLWrite(async (activePool) => {
-      await activePool.query(
+    await runMySQLWrite(async (activePool) => {
+      const [res]: any = await activePool.query(
         `UPDATE hotel_rooms SET name = ?, price_per_night = ?, currency = ?, capacity = ?, description = ?, is_active = ?, updated_at = NOW() WHERE id = ?`,
         [room.name, room.price_per_night, room.currency, room.capacity, room.description, room.is_active, id]
       );
-    });
+      if (!res || res.affectedRows === 0) {
+        await ensureHotelAndRoomInMySQL(activePool, room.hotel_id, null);
+        await activePool.query(
+          `INSERT INTO hotel_rooms (id, hotel_id, name, price_per_night, currency, capacity, description, is_active, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
+           ON DUPLICATE KEY UPDATE name = VALUES(name), price_per_night = VALUES(price_per_night), currency = VALUES(currency), capacity = VALUES(capacity), description = VALUES(description), is_active = VALUES(is_active), updated_at = NOW()`,
+          [room.id, room.hotel_id, room.name, room.price_per_night, room.currency, room.capacity, room.description, room.is_active]
+        );
+      }
+    }, { label: 'updateHotelRoom' });
 
+    saveStore(store);
     this.logActivity(userId, 'UPDATE_HOTEL_ROOM', 'HOTEL', room.hotel_id, `Updated room type "${room.name}"`);
     return room;
   },
@@ -4940,12 +5281,13 @@ export const dbService = {
         }
       });
     }
-    saveStore(store);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await activePool.query('UPDATE hotel_bookings SET room_type_id = NULL WHERE room_type_id = ?', [id]).catch(() => {});
       await activePool.query('DELETE FROM hotel_rooms WHERE id = ?', [id]);
-    });
+    }, { label: 'deleteHotelRoom' });
+
+    saveStore(store);
 
     this.logActivity(userId, 'DELETE_HOTEL_ROOM', 'HOTEL', deleted.hotel_id, `Deleted room type "${deleted.name}"`);
     return true;
@@ -5396,15 +5738,17 @@ export const dbService = {
     };
 
     store.hotel_bookings.push(booking);
-    saveStore(store, true);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await ensureClientAndAppInMySQL(activePool, client.id, null);
+      const { validRoomTypeId } = await ensureHotelAndRoomInMySQL(activePool, booking.hotel_id, booking.room_type_id);
+      const safeCreatorId = resolveValidUserId(booking.created_by_user_id);
+
       await activePool.query(
         `INSERT INTO tasks (id, title, description, client_id, application_id, assigned_user_id, due_date, priority, status, is_delivery_task, created_at, updated_at)
          VALUES (?, ?, ?, ?, NULL, ?, ?, 'High', 'Pending', 0, NOW(), NOW())
          ON DUPLICATE KEY UPDATE title = VALUES(title), due_date = VALUES(due_date), updated_at = NOW()`,
-        [checkoutTaskId, taskTitle, taskDesc, client.id, validAssignedUserId, booking.check_out_date]
+        [checkoutTaskId, taskTitle, taskDesc, client.id, safeCreatorId, booking.check_out_date]
       );
 
       const insertFullBooking = async () => {
@@ -5423,7 +5767,7 @@ export const dbService = {
             booking.client_id,
             additionalClientsJson,
             booking.hotel_id,
-            booking.room_type_id,
+            validRoomTypeId,
             booking.room_type_name,
             booking.check_in_date,
             booking.check_out_date,
@@ -5437,53 +5781,29 @@ export const dbService = {
             staySegmentsJson,
             booking.currency,
             booking.checkout_task_id,
-            booking.created_by_user_id,
+            safeCreatorId,
           ]
         );
       };
 
       try {
         await insertFullBooking();
-      } catch {
-        // Self-heal missing columns on MySQL table and retry full insert
-        await Promise.allSettled([
-          activePool.query("ALTER TABLE hotel_bookings ADD COLUMN price_details VARCHAR(500) DEFAULT NULL").catch(() => {}),
-          activePool.query("ALTER TABLE hotel_bookings ADD COLUMN stay_segments LONGTEXT DEFAULT NULL").catch(() => {}),
-          activePool.query("ALTER TABLE hotel_bookings ADD COLUMN additional_client_ids LONGTEXT DEFAULT NULL").catch(() => {}),
-        ]);
-        try {
+      } catch (err: any) {
+        if (err?.code === 'ER_BAD_FIELD_ERROR' || err?.code === 'ER_DATA_TOO_LONG') {
+          await Promise.allSettled([
+            activePool.query("ALTER TABLE hotel_bookings ADD COLUMN price_details VARCHAR(500) DEFAULT NULL").catch(() => {}),
+            activePool.query("ALTER TABLE hotel_bookings MODIFY COLUMN price_details VARCHAR(500) DEFAULT NULL").catch(() => {}),
+            activePool.query("ALTER TABLE hotel_bookings ADD COLUMN stay_segments LONGTEXT DEFAULT NULL").catch(() => {}),
+            activePool.query("ALTER TABLE hotel_bookings ADD COLUMN additional_client_ids LONGTEXT DEFAULT NULL").catch(() => {}),
+          ]);
           await insertFullBooking();
-        } catch {
-          await activePool.query(
-            `INSERT INTO hotel_bookings (id, booking_reference, client_id, hotel_id, room_type_id, room_type_name, check_in_date, check_out_date, guest_count, room_count, status, comment, special_requests, total_price, currency, checkout_task_id, created_by_user_id, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
-             ON DUPLICATE KEY UPDATE
-               booking_reference = VALUES(booking_reference), status = VALUES(status),
-               total_price = VALUES(total_price),
-               check_in_date = VALUES(check_in_date), check_out_date = VALUES(check_out_date), updated_at = NOW()`,
-            [
-              booking.id,
-              booking.booking_reference,
-              booking.client_id,
-              booking.hotel_id,
-              booking.room_type_id,
-              booking.room_type_name,
-              booking.check_in_date,
-              booking.check_out_date,
-              booking.guest_count,
-              booking.room_count,
-              booking.status,
-              booking.comment,
-              booking.special_requests,
-              booking.total_price,
-              booking.currency,
-              booking.checkout_task_id,
-              booking.created_by_user_id,
-            ]
-          );
+        } else {
+          throw err;
         }
       }
-    });
+    }, { label: 'createHotelBooking' });
+
+    saveStore(store, true);
 
     this.logActivity(
       userId,
@@ -5670,32 +5990,47 @@ export const dbService = {
       }
     }
 
-    saveStore(store, true);
+    await runMySQLWrite(async (activePool) => {
+      await ensureClientAndAppInMySQL(activePool, booking.client_id, null);
+      const { validRoomTypeId } = await ensureHotelAndRoomInMySQL(activePool, booking.hotel_id, booking.room_type_id);
+      const safeCreatorId = resolveValidUserId(booking.created_by_user_id);
 
-    runMySQLWrite(async (activePool) => {
-      const updateFullBooking = async () => {
-        await activePool.query(
+      const updateOrInsertBooking = async () => {
+        const [res]: any = await activePool.query(
           `UPDATE hotel_bookings SET client_id = ?, additional_client_ids = ?, hotel_id = ?, room_type_id = ?, room_type_name = ?, check_in_date = ?, check_out_date = ?, guest_count = ?, room_count = ?, status = ?, comment = ?, special_requests = ?, total_price = ?, price_details = ?, stay_segments = ?, currency = ?, checkout_task_id = ?, updated_at = NOW() WHERE id = ?`,
-          [booking.client_id, additionalClientsJson, booking.hotel_id, booking.room_type_id, booking.room_type_name, booking.check_in_date, booking.check_out_date, booking.guest_count, booking.room_count, booking.status, booking.comment, booking.special_requests, booking.total_price, booking.price_details || null, staySegmentsJson, booking.currency, booking.checkout_task_id, id]
+          [booking.client_id, additionalClientsJson, booking.hotel_id, validRoomTypeId, booking.room_type_name, booking.check_in_date, booking.check_out_date, booking.guest_count, booking.room_count, booking.status, booking.comment, booking.special_requests, booking.total_price, booking.price_details || null, staySegmentsJson, booking.currency, booking.checkout_task_id, id]
         );
+        if (!res || res.affectedRows === 0) {
+          await activePool.query(
+            `INSERT INTO hotel_bookings (id, booking_reference, client_id, additional_client_ids, hotel_id, room_type_id, room_type_name, check_in_date, check_out_date, guest_count, room_count, status, comment, special_requests, total_price, price_details, stay_segments, currency, checkout_task_id, created_by_user_id, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
+             ON DUPLICATE KEY UPDATE
+               client_id = VALUES(client_id), additional_client_ids = VALUES(additional_client_ids), hotel_id = VALUES(hotel_id),
+               room_type_id = VALUES(room_type_id), room_type_name = VALUES(room_type_name),
+               check_in_date = VALUES(check_in_date), check_out_date = VALUES(check_out_date),
+               guest_count = VALUES(guest_count), room_count = VALUES(room_count), status = VALUES(status),
+               comment = VALUES(comment), special_requests = VALUES(special_requests),
+               total_price = VALUES(total_price), price_details = VALUES(price_details),
+               stay_segments = VALUES(stay_segments), currency = VALUES(currency),
+               checkout_task_id = VALUES(checkout_task_id), updated_at = NOW()`,
+            [booking.id, booking.booking_reference, booking.client_id, additionalClientsJson, booking.hotel_id, validRoomTypeId, booking.room_type_name, booking.check_in_date, booking.check_out_date, booking.guest_count, booking.room_count, booking.status, booking.comment, booking.special_requests, booking.total_price, booking.price_details || null, staySegmentsJson, booking.currency, booking.checkout_task_id, safeCreatorId]
+          );
+        }
       };
 
       try {
-        await updateFullBooking();
-      } catch {
-        // Self-heal missing columns on MySQL table and retry full update so stay_segments & additional_client_ids are always saved!
-        await Promise.allSettled([
-          activePool.query("ALTER TABLE hotel_bookings ADD COLUMN price_details VARCHAR(500) DEFAULT NULL").catch(() => {}),
-          activePool.query("ALTER TABLE hotel_bookings ADD COLUMN stay_segments LONGTEXT DEFAULT NULL").catch(() => {}),
-          activePool.query("ALTER TABLE hotel_bookings ADD COLUMN additional_client_ids LONGTEXT DEFAULT NULL").catch(() => {}),
-        ]);
-        try {
-          await updateFullBooking();
-        } catch {
-          await activePool.query(
-            `UPDATE hotel_bookings SET hotel_id = ?, room_type_id = ?, room_type_name = ?, check_in_date = ?, check_out_date = ?, guest_count = ?, room_count = ?, status = ?, comment = ?, special_requests = ?, total_price = ?, currency = ?, checkout_task_id = ?, updated_at = NOW() WHERE id = ?`,
-            [booking.hotel_id, booking.room_type_id, booking.room_type_name, booking.check_in_date, booking.check_out_date, booking.guest_count, booking.room_count, booking.status, booking.comment, booking.special_requests, booking.total_price, booking.currency, booking.checkout_task_id, id]
-          );
+        await updateOrInsertBooking();
+      } catch (err: any) {
+        if (err?.code === 'ER_BAD_FIELD_ERROR' || err?.code === 'ER_DATA_TOO_LONG') {
+          await Promise.allSettled([
+            activePool.query("ALTER TABLE hotel_bookings ADD COLUMN price_details VARCHAR(500) DEFAULT NULL").catch(() => {}),
+            activePool.query("ALTER TABLE hotel_bookings MODIFY COLUMN price_details VARCHAR(500) DEFAULT NULL").catch(() => {}),
+            activePool.query("ALTER TABLE hotel_bookings ADD COLUMN stay_segments LONGTEXT DEFAULT NULL").catch(() => {}),
+            activePool.query("ALTER TABLE hotel_bookings ADD COLUMN additional_client_ids LONGTEXT DEFAULT NULL").catch(() => {}),
+          ]);
+          await updateOrInsertBooking();
+        } else {
+          throw err;
         }
       }
       if (cancelledTaskIdToDelete) {
@@ -5713,8 +6048,9 @@ export const dbService = {
           ]
         ).catch(() => {});
       }
-    });
+    }, { label: 'updateHotelBooking' });
 
+    saveStore(store, true);
     this.logActivity(userId, 'UPDATE_HOTEL_BOOKING', 'HOTEL', id, `Updated hotel booking ${booking.booking_reference}`);
     return this.getHotelBookingById(id);
   },
@@ -5733,14 +6069,14 @@ export const dbService = {
       }
     }
 
-    saveStore(store);
-
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       if (booking.checkout_task_id) {
         await activePool.query('DELETE FROM tasks WHERE id = ? AND status = "Pending"', [booking.checkout_task_id]).catch(() => {});
       }
       await activePool.query('DELETE FROM hotel_bookings WHERE id = ?', [id]);
-    });
+    }, { label: 'deleteHotelBooking' });
+
+    saveStore(store);
 
     this.logActivity(userId, 'DELETE_HOTEL_BOOKING', 'HOTEL', id, `Deleted hotel booking ${booking.booking_reference}`);
     return true;
@@ -5902,14 +6238,17 @@ export const dbService = {
     };
 
     store.follow_ups.push(followUp);
-    saveStore(store);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
+      await ensureClientAndAppInMySQL(activePool, client.id, null);
+      const safeAssignedId = resolveValidUserId(followUp.assigned_user_id);
+      const safeCreatedById = resolveValidUserId(followUp.created_by_user_id);
+
       await activePool.query(
         `INSERT INTO tasks (id, title, description, client_id, application_id, assigned_user_id, due_date, priority, status, is_delivery_task, created_at, updated_at)
          VALUES (?, ?, ?, ?, NULL, ?, ?, ?, 'Pending', 0, NOW(), NOW())
          ON DUPLICATE KEY UPDATE title = VALUES(title), due_date = VALUES(due_date), updated_at = NOW()`,
-        [taskId, taskTitle, taskDesc, client.id, data.assigned_user_id || userId || 1, data.due_date, priority]
+        [taskId, taskTitle, taskDesc, client.id, safeAssignedId, data.due_date, priority]
       );
 
       await activePool.query(
@@ -5929,12 +6268,13 @@ export const dbService = {
           followUp.message_template,
           followUp.priority,
           followUp.task_id,
-          followUp.assigned_user_id,
-          followUp.created_by_user_id,
+          safeAssignedId,
+          safeCreatedById,
         ]
       );
-    });
+    }, { label: 'createFollowUp' });
 
+    saveStore(store);
     this.logActivity(
       userId,
       'CREATE_FOLLOW_UP',
@@ -5983,10 +6323,12 @@ export const dbService = {
       }
     }
 
-    saveStore(store);
+    await runMySQLWrite(async (activePool) => {
+      await ensureClientAndAppInMySQL(activePool, fu.client_id, null);
+      const safeAssignedId = resolveValidUserId(fu.assigned_user_id);
+      const safeCreatedById = resolveValidUserId(fu.created_by_user_id);
 
-    runMySQLWrite(async (activePool) => {
-      await activePool.query(
+      const [res]: any = await activePool.query(
         `UPDATE follow_ups SET
           title = ?, reason = ?, channel = ?, cadence = ?, due_date = ?,
           notes = ?, message_template = ?, status = ?, priority = ?,
@@ -6002,12 +6344,42 @@ export const dbService = {
           fu.message_template,
           fu.status,
           fu.priority,
-          fu.assigned_user_id,
+          safeAssignedId,
           fu.completed_at ? new Date(fu.completed_at) : null,
           fu.completed_notes,
           id,
         ]
       );
+
+      if (!res || res.affectedRows === 0) {
+        await activePool.query(
+          `INSERT INTO follow_ups (id, client_id, title, reason, channel, cadence, due_date, notes, message_template, status, priority, task_id, assigned_user_id, completed_at, completed_notes, created_by_user_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
+           ON DUPLICATE KEY UPDATE
+             title = VALUES(title), reason = VALUES(reason), channel = VALUES(channel), cadence = VALUES(cadence),
+             due_date = VALUES(due_date), notes = VALUES(notes), message_template = VALUES(message_template),
+             status = VALUES(status), priority = VALUES(priority), assigned_user_id = VALUES(assigned_user_id),
+             completed_at = VALUES(completed_at), completed_notes = VALUES(completed_notes), updated_at = NOW()`,
+          [
+            fu.id,
+            fu.client_id,
+            fu.title,
+            fu.reason,
+            fu.channel,
+            fu.cadence,
+            fu.due_date,
+            fu.notes,
+            fu.message_template,
+            fu.status,
+            fu.priority,
+            fu.task_id,
+            safeAssignedId,
+            fu.completed_at ? new Date(fu.completed_at) : null,
+            fu.completed_notes,
+            safeCreatedById,
+          ]
+        );
+      }
 
       if (fu.task_id) {
         await activePool.query(
@@ -6021,8 +6393,9 @@ export const dbService = {
           ]
         ).catch(() => {});
       }
-    });
+    }, { label: 'updateFollowUp' });
 
+    saveStore(store);
     this.logActivity(userId, 'UPDATE_FOLLOW_UP', 'FOLLOW_UP', id, `Updated follow-up: ${fu.title} (${fu.status})`);
     return this.getFollowUpById(id);
   },
@@ -6104,14 +6477,14 @@ export const dbService = {
       }
     }
 
-    saveStore(store);
-
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       if (taskId) {
         await activePool.query('DELETE FROM tasks WHERE id = ?', [taskId]).catch(() => {});
       }
       await activePool.query('DELETE FROM follow_ups WHERE id = ?', [numId]);
-    });
+    }, { label: 'deleteFollowUp' });
+
+    saveStore(store);
 
     this.logActivity(userId, 'DELETE_FOLLOW_UP', 'FOLLOW_UP', numId, `Deleted follow-up: ${title}`);
     return true;
@@ -6510,8 +6883,6 @@ export const dbService = {
       store.activity_logs = logsToKeep;
     }
 
-    saveStore(store);
-
     const allDeletedTaskIds = Array.from(deletedTaskIdSet);
     const deleteByIdChunks = async (conn: mysql.PoolConnection, table: string, column: string, ids: number[]) => {
       if (ids.length === 0) return;
@@ -6523,7 +6894,7 @@ export const dbService = {
       }
     };
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       const conn = await activePool.getConnection();
       try {
         await conn.beginTransaction();
@@ -6567,7 +6938,9 @@ export const dbService = {
         await conn.query('SET FOREIGN_KEY_CHECKS = 1').catch(() => {});
         conn.release();
       }
-    });
+    }, { label: 'purgeData' });
+
+    saveStore(store);
 
     const rangeDescription = startDate && endDate
       ? `from ${startDate} to ${endDate}`
@@ -6629,7 +7002,7 @@ export const dbService = {
     return item ? item.setting_value : defaultValue;
   },
 
-  setSetting(key: string, value: string): void {
+  async setSetting(key: string, value: string): Promise<void> {
     if (!store.settings) {
       store.settings = [];
     }
@@ -6647,14 +7020,15 @@ export const dbService = {
         updated_at: now,
       });
     }
-    saveStore(store);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await activePool.query(
         'INSERT INTO `settings` (`setting_key`, `setting_value`, `updated_at`) VALUES (?, ?, NOW()) ON DUPLICATE KEY UPDATE `setting_value` = VALUES(`setting_value`), `updated_at` = NOW()',
         [key, value]
       );
-    });
+    }, { label: 'setSetting' });
+
+    saveStore(store);
   },
 
   getSecretLoginSettings(): { enabled: boolean; secretKey: string; loginPath: string } {
@@ -6669,11 +7043,11 @@ export const dbService = {
     };
   },
 
-  updateSecretLoginSettings(
+  async updateSecretLoginSettings(
     enabled: boolean,
     secretKey: string,
     operatorId: number = 1
-  ): { enabled: boolean; secretKey: string; loginPath: string } {
+  ): Promise<{ enabled: boolean; secretKey: string; loginPath: string }> {
     const cleanKey =
       secretKey
         .trim()
@@ -6681,8 +7055,8 @@ export const dbService = {
         .replace(/[^a-z0-9_-]/g, '-')
         .replace(/^-+|-+$/g, '') || 'sn-secure-staff-2026';
 
-    this.setSetting('secret_login_enabled', enabled ? '1' : '0');
-    this.setSetting('secret_login_key', cleanKey);
+    await this.setSetting('secret_login_enabled', enabled ? '1' : '0');
+    await this.setSetting('secret_login_key', cleanKey);
 
     this.logActivity(
       operatorId,
@@ -7038,9 +7412,8 @@ export const dbService = {
       updated_at: new Date().toISOString(),
     };
     store.invoice_settings = updated;
-    saveStore(store);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await activePool.query(
         `INSERT INTO invoice_settings (
            id, company_name, company_tagline, logo_url, phone, whatsapp, email, website,
@@ -7093,7 +7466,9 @@ export const dbService = {
           updated.next_number || 1001,
         ]
       );
-    });
+    }, { label: 'updateInvoiceSettings' });
+
+    saveStore(store);
 
     if (operatorId) {
       this.logActivity(
@@ -7157,9 +7532,8 @@ export const dbService = {
     sorted.forEach((it, idx) => {
       it.display_order = idx + 1;
     });
-    saveStore(store);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await activePool.query(
         `INSERT INTO invoice_catalog_items (id, name, description, default_unit_price, category, is_active, display_order)
          VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -7188,7 +7562,9 @@ export const dbService = {
           params
         );
       }
-    });
+    }, { label: 'createInvoiceCatalogItem' });
+
+    saveStore(store);
 
     if (operatorId) {
       this.logActivity(
@@ -7226,9 +7602,8 @@ export const dbService = {
     });
 
     store.invoice_catalog_items = sorted;
-    saveStore(store);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       if (sorted.length > 0) {
         const cases = sorted.map(() => 'WHEN ? THEN ?').join(' ');
         const ids = sorted.map(it => it.id);
@@ -7240,7 +7615,9 @@ export const dbService = {
           params
         );
       }
-    });
+    }, { label: 'reorderInvoiceCatalogItems' });
+
+    saveStore(store);
 
     if (operatorId) {
       this.logActivity(
@@ -7268,9 +7645,7 @@ export const dbService = {
     if (data.display_order !== undefined) item.display_order = Number(data.display_order) || item.display_order;
     item.updated_at = new Date().toISOString();
 
-    saveStore(store);
-
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await activePool.query(
         `INSERT INTO invoice_catalog_items (id, name, description, default_unit_price, category, is_active, display_order)
          VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -7291,7 +7666,9 @@ export const dbService = {
           item.display_order,
         ]
       );
-    });
+    }, { label: 'updateInvoiceCatalogItem' });
+
+    saveStore(store);
 
     if (operatorId) {
       this.logActivity(
@@ -7312,11 +7689,12 @@ export const dbService = {
     if (index === -1) return false;
 
     const [deleted] = store.invoice_catalog_items.splice(index, 1);
-    saveStore(store);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await activePool.query('DELETE FROM invoice_catalog_items WHERE id = ?', [id]);
-    });
+    }, { label: 'deleteInvoiceCatalogItem' });
+
+    saveStore(store);
 
     if (operatorId) {
       this.logActivity(
@@ -7500,6 +7878,7 @@ export const dbService = {
     }
 
     const balanceDue = status === 'Cancelled' ? 0 : Math.max(0, Number((totalAmount - paidAmount).toFixed(2)));
+    const validCreatorId = resolveValidUserId(operatorId || data.created_by_user_id);
 
     const newInvoice: Invoice = {
       id,
@@ -7518,16 +7897,16 @@ export const dbService = {
       paid_amount: paidAmount,
       balance_due: balanceDue,
       notes: data.notes || null,
-      created_by_user_id: operatorId || data.created_by_user_id || null,
+      created_by_user_id: validCreatorId,
       created_at: now,
       updated_at: now,
     };
 
     store.invoices.unshift(newInvoice);
     preparedItems.forEach(it => store.invoice_items.push(it));
-    saveStore(store);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
+      await ensureClientAndAppInMySQL(activePool, newInvoice.client_id, null);
       await activePool.query(
         `INSERT INTO invoices (id, invoice_number, client_id, issue_date, due_date, status, payment_method, currency, subtotal, discount, tax_rate, tax_amount, total_amount, paid_amount, balance_due, notes, created_by_user_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -7552,16 +7931,17 @@ export const dbService = {
           newInvoice.paid_amount,
           newInvoice.balance_due,
           newInvoice.notes,
-          newInvoice.created_by_user_id,
+          validCreatorId,
         ]
       );
 
       if (preparedItems.length > 0) {
+        const validCatalogIds = new Set((store.invoice_catalog_items || []).map(c => Number(c.id)));
         const placeholders = preparedItems.map(() => '(?, ?, ?, ?, ?, ?, ?)').join(', ');
         const flatParams = preparedItems.flatMap(it => [
           it.id,
           it.invoice_id,
-          it.catalog_item_id,
+          it.catalog_item_id && validCatalogIds.has(Number(it.catalog_item_id)) ? it.catalog_item_id : null,
           it.description,
           it.quantity,
           it.unit_price,
@@ -7579,7 +7959,9 @@ export const dbService = {
         'UPDATE invoice_settings SET next_number = ? WHERE id = 1',
         [store.invoice_settings.next_number]
       ).catch(() => {});
-    });
+    }, { label: 'createInvoice' });
+
+    saveStore(store);
 
     const client = store.clients.find(c => c.id === newInvoice.client_id);
     if (operatorId) {
@@ -7681,17 +8063,18 @@ export const dbService = {
     inv.balance_due = inv.status === 'Cancelled' ? 0 : Math.max(0, Number((inv.total_amount - inv.paid_amount).toFixed(2)));
 
     inv.updated_at = now;
-    saveStore(store);
 
     const currentItemsSnapshot = Array.isArray(data.items)
       ? store.invoice_items.filter(it => it.invoice_id === id)
       : null;
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
+      await ensureClientAndAppInMySQL(activePool, inv.client_id, null);
+      const validCreatorId = resolveValidUserId(inv.created_by_user_id);
       const conn = await activePool.getConnection();
       try {
         await conn.beginTransaction();
-        await conn.query(
+        const [res]: any = await conn.query(
           `UPDATE invoices SET
              invoice_number = ?, client_id = ?, issue_date = ?, due_date = ?, status = ?,
              payment_method = ?, currency = ?, subtotal = ?, discount = ?, tax_rate = ?,
@@ -7716,15 +8099,47 @@ export const dbService = {
             inv.id,
           ]
         );
+        if (!res || res.affectedRows === 0) {
+          await conn.query(
+            `INSERT INTO invoices (id, invoice_number, client_id, issue_date, due_date, status, payment_method, currency, subtotal, discount, tax_rate, tax_amount, total_amount, paid_amount, balance_due, notes, created_by_user_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               invoice_number = VALUES(invoice_number), client_id = VALUES(client_id), issue_date = VALUES(issue_date),
+               due_date = VALUES(due_date), status = VALUES(status), payment_method = VALUES(payment_method),
+               currency = VALUES(currency), subtotal = VALUES(subtotal), discount = VALUES(discount),
+               tax_rate = VALUES(tax_rate), tax_amount = VALUES(tax_amount), total_amount = VALUES(total_amount),
+               paid_amount = VALUES(paid_amount), balance_due = VALUES(balance_due), notes = VALUES(notes)`,
+            [
+              inv.id,
+              inv.invoice_number,
+              inv.client_id,
+              inv.issue_date,
+              inv.due_date,
+              inv.status,
+              inv.payment_method,
+              inv.currency,
+              inv.subtotal,
+              inv.discount,
+              inv.tax_rate,
+              inv.tax_amount,
+              inv.total_amount,
+              inv.paid_amount,
+              inv.balance_due,
+              inv.notes,
+              validCreatorId,
+            ]
+          );
+        }
 
         if (currentItemsSnapshot) {
+          const validCatalogIds = new Set((store.invoice_catalog_items || []).map(c => Number(c.id)));
           await conn.query('DELETE FROM invoice_items WHERE invoice_id = ?', [id]);
           if (currentItemsSnapshot.length > 0) {
             const placeholders = currentItemsSnapshot.map(() => '(?, ?, ?, ?, ?, ?, ?)').join(', ');
             const flatParams = currentItemsSnapshot.flatMap(it => [
               it.id,
               it.invoice_id,
-              it.catalog_item_id,
+              it.catalog_item_id && validCatalogIds.has(Number(it.catalog_item_id)) ? it.catalog_item_id : null,
               it.description,
               it.quantity,
               it.unit_price,
@@ -7744,7 +8159,9 @@ export const dbService = {
       } finally {
         conn.release();
       }
-    });
+    }, { label: 'updateInvoice' });
+
+    saveStore(store);
 
     if (operatorId) {
       this.logActivity(
@@ -7766,12 +8183,13 @@ export const dbService = {
 
     const [deleted] = store.invoices.splice(index, 1);
     store.invoice_items = (store.invoice_items || []).filter(it => it.invoice_id !== id);
-    saveStore(store);
 
-    runMySQLWrite(async (activePool) => {
+    await runMySQLWrite(async (activePool) => {
       await activePool.query('DELETE FROM invoice_items WHERE invoice_id = ?', [id]);
       await activePool.query('DELETE FROM invoices WHERE id = ?', [id]);
-    });
+    }, { label: 'deleteInvoice' });
+
+    saveStore(store);
 
     if (operatorId) {
       this.logActivity(

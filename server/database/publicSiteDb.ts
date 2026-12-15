@@ -7,7 +7,7 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { getMySQLPool, dbService } from './db.ts';
+import { getMySQLPool, dbService, runMySQLWrite } from './db.ts';
 
 export type PublicSiteDeploymentStatus =
   | 'Draft'
@@ -1148,7 +1148,6 @@ function loadStore(): PublicSiteStore {
   return fresh;
 }
 
-let saveStoreTimer: ReturnType<typeof setTimeout> | null = null;
 let saveStoreInFlight = false;
 let saveStorePendingData: PublicSiteStore | null = null;
 
@@ -1163,7 +1162,9 @@ async function flushPublicStoreToDisk(data: PublicSiteStore): Promise<void> {
       await fs.promises.mkdir(DATA_DIR, { recursive: true });
     }
     const payload = JSON.stringify(data);
-    await fs.promises.writeFile(STORE_PATH, payload, 'utf-8');
+    const tmpPath = `${STORE_PATH}.${process.pid}.${Date.now()}.tmp`;
+    await fs.promises.writeFile(tmpPath, payload, 'utf-8');
+    await fs.promises.rename(tmpPath, STORE_PATH);
   } catch (err) {
     console.warn('[PublicSiteCMS] Failed to write local store:', err);
   } finally {
@@ -1176,22 +1177,36 @@ async function flushPublicStoreToDisk(data: PublicSiteStore): Promise<void> {
   }
 }
 
-function saveStore(data: PublicSiteStore) {
-  if (saveStoreTimer) {
-    clearTimeout(saveStoreTimer);
+function flushPublicStoreSync(data: PublicSiteStore): void {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const tmpPath = `${STORE_PATH}.${process.pid}.sync.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(data), 'utf-8');
+    fs.renameSync(tmpPath, STORE_PATH);
+  } catch (err) {
+    console.warn('[PublicSiteCMS] Failed to flush local store synchronously:', err);
   }
-  saveStoreTimer = setTimeout(() => {
-    saveStoreTimer = null;
-    void flushPublicStoreToDisk(data);
-  }, 40);
 }
 
-function runPublicMySQLWrite(task: (pool: any) => Promise<void>): void {
-  const { pool, isConnected } = getMySQLPool();
-  if (!pool || !isConnected) return;
-  void task(pool).catch((err: any) => {
-    console.warn('[PublicSiteCMS] Background MySQL write warning:', err?.message || err);
-  });
+function saveStore(data: PublicSiteStore) {
+  void flushPublicStoreToDisk(data);
+}
+
+process.once('SIGTERM', () => {
+  if (saveStorePendingData) {
+    flushPublicStoreSync(saveStorePendingData);
+  }
+});
+process.once('SIGINT', () => {
+  if (saveStorePendingData) {
+    flushPublicStoreSync(saveStorePendingData);
+  }
+});
+
+function runPublicMySQLWrite(task: (pool: any) => Promise<void>, label = 'publicSiteWrite'): Promise<void> {
+  return runMySQLWrite(task, { label });
 }
 
 let store: PublicSiteStore = loadStore();
@@ -2187,9 +2202,7 @@ export const publicSiteDb = {
     s.last_edited_at = now;
     s.updated_at = now;
 
-    saveStore(store);
-
-    runPublicMySQLWrite(async (pool) => {
+    await runPublicMySQLWrite(async (pool) => {
       await pool.query(
         `UPDATE public_site_settings SET
           site_status = ?, has_unpublished_changes = ?, hotel_name = ?, tagline = ?,
@@ -2221,7 +2234,9 @@ export const publicSiteDb = {
           operatorId,
         ]
       );
-    });
+    }, 'publicSite.updateSettings');
+
+    saveStore(store);
 
     dbService.logActivity(operatorId, 'UPDATE', 'SETTINGS', 1, 'Updated Public Hotel Website draft settings');
     return s;
@@ -2236,14 +2251,15 @@ export const publicSiteDb = {
     store.settings.last_edited_by = operatorId;
     store.settings.last_edited_at = now;
     store.settings.updated_at = now;
-    saveStore(store);
 
-    runPublicMySQLWrite(async (pool) => {
+    await runPublicMySQLWrite(async (pool) => {
       await pool.query(
         'UPDATE public_site_settings SET has_unpublished_changes = 1, site_status = ?, last_edited_by = ?, last_edited_at = NOW() WHERE id = 1',
         [store.settings.site_status, operatorId]
       );
-    });
+    }, 'publicSite.markDraftChanged');
+
+    saveStore(store);
   },
 
   // --------------------------------------------------------------------------
@@ -2271,9 +2287,7 @@ export const publicSiteDb = {
     if (data.display_order !== undefined) page.display_order = Number(data.display_order) || page.display_order;
     page.updated_at = now;
 
-    await this.markDraftChanged(operatorId);
-
-    runPublicMySQLWrite(async (pool) => {
+    await runPublicMySQLWrite(async (pool) => {
       await pool.query(
         `UPDATE public_site_pages SET
           title = ?, heading = ?, subheading = ?, hero_image_url = ?, content_body = ?,
@@ -2286,7 +2300,9 @@ export const publicSiteDb = {
           page.is_visible, page.show_in_nav, page.show_in_footer, page.display_order, page.slug,
         ]
       );
-    });
+    }, 'publicSite.updatePage');
+
+    await this.markDraftChanged(operatorId);
 
     return page;
   },
@@ -2353,9 +2369,7 @@ export const publicSiteDb = {
     };
 
     store.hotels.push(hotel);
-    await this.markDraftChanged(operatorId);
-
-    runPublicMySQLWrite(async (pool) => {
+    await runPublicMySQLWrite(async (pool) => {
       await pool.query(
         `INSERT INTO public_site_hotels (
           id, crm_hotel_id, name, slug, city, country, address, star_rating,
@@ -2374,7 +2388,9 @@ export const publicSiteDb = {
           hotel.starting_price, hotel.currency, hotel.is_featured, hotel.is_visible, hotel.display_order,
         ]
       );
-    });
+    }, 'publicSite.createHotel');
+
+    await this.markDraftChanged(operatorId);
 
     return hotel;
   },
@@ -2425,9 +2441,7 @@ export const publicSiteDb = {
     if (data.display_order !== undefined) hotel.display_order = Number(data.display_order);
     hotel.updated_at = new Date().toISOString();
 
-    await this.markDraftChanged(operatorId);
-
-    runPublicMySQLWrite(async (pool) => {
+    await runPublicMySQLWrite(async (pool) => {
       await pool.query(
         `UPDATE public_site_hotels SET
           name = ?, slug = ?, city = ?, country = ?, address = ?, star_rating = ?,
@@ -2448,7 +2462,9 @@ export const publicSiteDb = {
           hotel.display_order, hotel.id,
         ]
       );
-    });
+    }, 'publicSite.updateHotel');
+
+    await this.markDraftChanged(operatorId);
 
     return hotel;
   },
@@ -2459,13 +2475,14 @@ export const publicSiteDb = {
       const h = (store.hotels || []).find(item => item.id === Number(id));
       if (h) h.display_order = idx + 1;
     });
-    await this.markDraftChanged(operatorId);
 
-    runPublicMySQLWrite(async (pool) => {
+    await runPublicMySQLWrite(async (pool) => {
       for (const h of store.hotels || []) {
-        await pool.query('UPDATE public_site_hotels SET display_order = ? WHERE id = ?', [h.display_order, h.id]).catch(() => {});
+        await pool.query('UPDATE public_site_hotels SET display_order = ? WHERE id = ?', [h.display_order, h.id]);
       }
-    });
+    }, 'publicSite.reorderHotels');
+
+    await this.markDraftChanged(operatorId);
     return [...(store.hotels || [])].sort((a, b) => a.display_order - b.display_order);
   },
 
@@ -2476,12 +2493,13 @@ export const publicSiteDb = {
     store.hotels.splice(idx, 1);
     // Also remove rooms belonging to this hotel
     store.rooms = (store.rooms || []).filter(r => Number(r.hotel_id) !== Number(id));
-    await this.markDraftChanged(operatorId);
 
-    runPublicMySQLWrite(async (pool) => {
-      await pool.query('DELETE FROM public_site_rooms WHERE hotel_id = ?', [id]).catch(() => {});
-      await pool.query('DELETE FROM public_site_hotels WHERE id = ?', [id]).catch(() => {});
-    });
+    await runPublicMySQLWrite(async (pool) => {
+      await pool.query('DELETE FROM public_site_rooms WHERE hotel_id = ?', [id]);
+      await pool.query('DELETE FROM public_site_hotels WHERE id = ?', [id]);
+    }, 'publicSite.deleteHotel');
+
+    await this.markDraftChanged(operatorId);
     return true;
   },
 
@@ -2669,9 +2687,7 @@ export const publicSiteDb = {
     };
 
     store.rooms.push(room);
-    await this.markDraftChanged(operatorId);
-
-    runPublicMySQLWrite(async (pool) => {
+    await runPublicMySQLWrite(async (pool) => {
       await pool.query(
         `INSERT INTO public_site_rooms (
           id, hotel_id, crm_room_id, name, slug, short_description, full_description, featured_image_url,
@@ -2686,7 +2702,9 @@ export const publicSiteDb = {
           room.is_featured, room.is_visible, room.display_order,
         ]
       );
-    });
+    }, 'publicSite.createRoom');
+
+    await this.markDraftChanged(operatorId);
 
     return room;
   },
@@ -2725,9 +2743,7 @@ export const publicSiteDb = {
     if (data.display_order !== undefined) room.display_order = Number(data.display_order);
     room.updated_at = new Date().toISOString();
 
-    await this.markDraftChanged(operatorId);
-
-    runPublicMySQLWrite(async (pool) => {
+    await runPublicMySQLWrite(async (pool) => {
       await pool.query(
         `UPDATE public_site_rooms SET
           hotel_id = ?, name = ?, slug = ?, short_description = ?, full_description = ?, featured_image_url = ?,
@@ -2742,7 +2758,9 @@ export const publicSiteDb = {
           room.enquiry_url, room.is_featured, room.is_visible, room.display_order, room.id,
         ]
       );
-    });
+    }, 'publicSite.updateRoom');
+
+    await this.markDraftChanged(operatorId);
 
     return room;
   },
@@ -2753,13 +2771,14 @@ export const publicSiteDb = {
       const rm = store.rooms.find(r => r.id === Number(id));
       if (rm) rm.display_order = idx + 1;
     });
-    await this.markDraftChanged(operatorId);
 
-    runPublicMySQLWrite(async (pool) => {
+    await runPublicMySQLWrite(async (pool) => {
       for (const rm of store.rooms) {
-        await pool.query('UPDATE public_site_rooms SET display_order = ? WHERE id = ?', [rm.display_order, rm.id]).catch(() => {});
+        await pool.query('UPDATE public_site_rooms SET display_order = ? WHERE id = ?', [rm.display_order, rm.id]);
       }
-    });
+    }, 'publicSite.reorderRooms');
+
+    await this.markDraftChanged(operatorId);
     return [...store.rooms].sort((a, b) => a.display_order - b.display_order);
   },
 
@@ -2768,11 +2787,12 @@ export const publicSiteDb = {
     const idx = store.rooms.findIndex(r => r.id === id);
     if (idx === -1) return false;
     store.rooms.splice(idx, 1);
-    await this.markDraftChanged(operatorId);
 
-    runPublicMySQLWrite(async (pool) => {
-      await pool.query('DELETE FROM public_site_rooms WHERE id = ?', [id]).catch(() => {});
-    });
+    await runPublicMySQLWrite(async (pool) => {
+      await pool.query('DELETE FROM public_site_rooms WHERE id = ?', [id]);
+    }, 'publicSite.deleteRoom');
+
+    await this.markDraftChanged(operatorId);
     return true;
   },
 
@@ -2804,9 +2824,7 @@ export const publicSiteDb = {
     };
 
     store.facilities.push(facility);
-    await this.markDraftChanged(operatorId);
-
-    runPublicMySQLWrite(async (pool) => {
+    await runPublicMySQLWrite(async (pool) => {
       await pool.query(
         `INSERT INTO public_site_facilities (id, name, category, description, icon_name, image_url, is_featured, is_visible, display_order)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -2815,7 +2833,9 @@ export const publicSiteDb = {
           facility.icon_name, facility.image_url, facility.is_featured, facility.is_visible, facility.display_order,
         ]
       );
-    });
+    }, 'publicSite.createFacility');
+
+    await this.markDraftChanged(operatorId);
 
     return facility;
   },
@@ -2835,9 +2855,7 @@ export const publicSiteDb = {
     if (data.display_order !== undefined) fac.display_order = Number(data.display_order);
     fac.updated_at = new Date().toISOString();
 
-    await this.markDraftChanged(operatorId);
-
-    runPublicMySQLWrite(async (pool) => {
+    await runPublicMySQLWrite(async (pool) => {
       await pool.query(
         `UPDATE public_site_facilities SET
           name = ?, category = ?, description = ?, icon_name = ?, image_url = ?,
@@ -2848,7 +2866,9 @@ export const publicSiteDb = {
           fac.is_featured, fac.is_visible, fac.display_order, fac.id,
         ]
       );
-    });
+    }, 'publicSite.updateFacility');
+
+    await this.markDraftChanged(operatorId);
 
     return fac;
   },
@@ -2859,13 +2879,14 @@ export const publicSiteDb = {
       const f = store.facilities.find(item => item.id === Number(id));
       if (f) f.display_order = idx + 1;
     });
-    await this.markDraftChanged(operatorId);
 
-    runPublicMySQLWrite(async (pool) => {
+    await runPublicMySQLWrite(async (pool) => {
       for (const f of store.facilities) {
-        await pool.query('UPDATE public_site_facilities SET display_order = ? WHERE id = ?', [f.display_order, f.id]).catch(() => {});
+        await pool.query('UPDATE public_site_facilities SET display_order = ? WHERE id = ?', [f.display_order, f.id]);
       }
-    });
+    }, 'publicSite.reorderFacilities');
+
+    await this.markDraftChanged(operatorId);
     return [...store.facilities].sort((a, b) => a.display_order - b.display_order);
   },
 
@@ -2874,11 +2895,12 @@ export const publicSiteDb = {
     const idx = store.facilities.findIndex(f => f.id === id);
     if (idx === -1) return false;
     store.facilities.splice(idx, 1);
-    await this.markDraftChanged(operatorId);
 
-    runPublicMySQLWrite(async (pool) => {
-      await pool.query('DELETE FROM public_site_facilities WHERE id = ?', [id]).catch(() => {});
-    });
+    await runPublicMySQLWrite(async (pool) => {
+      await pool.query('DELETE FROM public_site_facilities WHERE id = ?', [id]);
+    }, 'publicSite.deleteFacility');
+
+    await this.markDraftChanged(operatorId);
     return true;
   },
 
@@ -2910,9 +2932,7 @@ export const publicSiteDb = {
     };
 
     store.gallery.push(item);
-    await this.markDraftChanged(operatorId);
-
-    runPublicMySQLWrite(async (pool) => {
+    await runPublicMySQLWrite(async (pool) => {
       await pool.query(
         `INSERT INTO public_site_gallery (id, title, caption, alt_text, category, image_url, is_featured, is_visible, display_order)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -2921,7 +2941,9 @@ export const publicSiteDb = {
           item.image_url, item.is_featured, item.is_visible, item.display_order,
         ]
       );
-    });
+    }, 'publicSite.createGalleryItem');
+
+    await this.markDraftChanged(operatorId);
 
     return item;
   },
@@ -2945,9 +2967,7 @@ export const publicSiteDb = {
     if (data.display_order !== undefined) item.display_order = Number(data.display_order);
     item.updated_at = new Date().toISOString();
 
-    await this.markDraftChanged(operatorId);
-
-    runPublicMySQLWrite(async (pool) => {
+    await runPublicMySQLWrite(async (pool) => {
       await pool.query(
         `UPDATE public_site_gallery SET
           title = ?, caption = ?, alt_text = ?, category = ?, image_url = ?,
@@ -2958,7 +2978,9 @@ export const publicSiteDb = {
           item.is_featured, item.is_visible, item.display_order, item.id,
         ]
       );
-    });
+    }, 'publicSite.updateGalleryItem');
+
+    await this.markDraftChanged(operatorId);
 
     return item;
   },
@@ -2969,13 +2991,14 @@ export const publicSiteDb = {
       const g = store.gallery.find(item => item.id === Number(id));
       if (g) g.display_order = idx + 1;
     });
-    await this.markDraftChanged(operatorId);
 
-    runPublicMySQLWrite(async (pool) => {
+    await runPublicMySQLWrite(async (pool) => {
       for (const g of store.gallery) {
-        await pool.query('UPDATE public_site_gallery SET display_order = ? WHERE id = ?', [g.display_order, g.id]).catch(() => {});
+        await pool.query('UPDATE public_site_gallery SET display_order = ? WHERE id = ?', [g.display_order, g.id]);
       }
-    });
+    }, 'publicSite.reorderGallery');
+
+    await this.markDraftChanged(operatorId);
     return [...store.gallery].sort((a, b) => a.display_order - b.display_order);
   },
 
@@ -2984,11 +3007,12 @@ export const publicSiteDb = {
     const idx = store.gallery.findIndex(g => g.id === id);
     if (idx === -1) return false;
     store.gallery.splice(idx, 1);
-    await this.markDraftChanged(operatorId);
 
-    runPublicMySQLWrite(async (pool) => {
-      await pool.query('DELETE FROM public_site_gallery WHERE id = ?', [id]).catch(() => {});
-    });
+    await runPublicMySQLWrite(async (pool) => {
+      await pool.query('DELETE FROM public_site_gallery WHERE id = ?', [id]);
+    }, 'publicSite.deleteGalleryItem');
+
+    await this.markDraftChanged(operatorId);
     return true;
   },
 
@@ -3018,15 +3042,15 @@ export const publicSiteDb = {
     };
 
     store.faqs.push(faq);
-    await this.markDraftChanged(operatorId);
-
-    runPublicMySQLWrite(async (pool) => {
+    await runPublicMySQLWrite(async (pool) => {
       await pool.query(
         `INSERT INTO public_site_faqs (id, question, answer, category, is_visible, display_order)
          VALUES (?, ?, ?, ?, ?, ?)`,
         [faq.id, faq.question, faq.answer, faq.category, faq.is_visible, faq.display_order]
       );
-    });
+    }, 'publicSite.createFaq');
+
+    await this.markDraftChanged(operatorId);
 
     return faq;
   },
@@ -3043,14 +3067,14 @@ export const publicSiteDb = {
     if (data.display_order !== undefined) faq.display_order = Number(data.display_order);
     faq.updated_at = new Date().toISOString();
 
-    await this.markDraftChanged(operatorId);
-
-    runPublicMySQLWrite(async (pool) => {
+    await runPublicMySQLWrite(async (pool) => {
       await pool.query(
         `UPDATE public_site_faqs SET question = ?, answer = ?, category = ?, is_visible = ?, display_order = ? WHERE id = ?`,
         [faq.question, faq.answer, faq.category, faq.is_visible, faq.display_order, faq.id]
       );
-    });
+    }, 'publicSite.updateFaq');
+
+    await this.markDraftChanged(operatorId);
 
     return faq;
   },
@@ -3061,13 +3085,14 @@ export const publicSiteDb = {
       const q = store.faqs.find(item => item.id === Number(id));
       if (q) q.display_order = idx + 1;
     });
-    await this.markDraftChanged(operatorId);
 
-    runPublicMySQLWrite(async (pool) => {
+    await runPublicMySQLWrite(async (pool) => {
       for (const q of store.faqs) {
-        await pool.query('UPDATE public_site_faqs SET display_order = ? WHERE id = ?', [q.display_order, q.id]).catch(() => {});
+        await pool.query('UPDATE public_site_faqs SET display_order = ? WHERE id = ?', [q.display_order, q.id]);
       }
-    });
+    }, 'publicSite.reorderFaqs');
+
+    await this.markDraftChanged(operatorId);
     return [...store.faqs].sort((a, b) => a.display_order - b.display_order);
   },
 
@@ -3076,11 +3101,12 @@ export const publicSiteDb = {
     const idx = store.faqs.findIndex(q => q.id === id);
     if (idx === -1) return false;
     store.faqs.splice(idx, 1);
-    await this.markDraftChanged(operatorId);
 
-    runPublicMySQLWrite(async (pool) => {
-      await pool.query('DELETE FROM public_site_faqs WHERE id = ?', [id]).catch(() => {});
-    });
+    await runPublicMySQLWrite(async (pool) => {
+      await pool.query('DELETE FROM public_site_faqs WHERE id = ?', [id]);
+    }, 'publicSite.deleteFaq');
+
+    await this.markDraftChanged(operatorId);
     return true;
   },
 
@@ -3220,22 +3246,7 @@ export const publicSiteDb = {
     store.settings.has_unpublished_changes = 0;
     store.settings.updated_at = now;
 
-    saveStore(store);
-
-    // Also write the generated snapshot to hotel-public-site/src/generated/published-site-data.json
-    // so local builds and previews always have the latest published snapshot artifact
-    const localPublicArtifactDir = path.resolve(process.cwd(), 'hotel-public-site/src/generated');
-    if (fs.existsSync(localPublicArtifactDir)) {
-      void fs.promises
-        .writeFile(
-          path.join(localPublicArtifactDir, 'published-site-data.json'),
-          JSON.stringify(snapshotPayload, null, 2),
-          'utf-8'
-        )
-        .catch(() => {});
-    }
-
-    runPublicMySQLWrite(async (pool) => {
+    await runPublicMySQLWrite(async (pool) => {
       await pool.query(
         `INSERT INTO public_site_snapshots (id, version_number, snapshot_hash, snapshot_json, published_by_user_id, published_by_name, notes)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -3281,7 +3292,22 @@ export const publicSiteDb = {
          WHERE id = 1`,
         [deploymentStatus, nextVersion]
       );
-    });
+    }, 'publicSite.publishWebsite');
+
+    saveStore(store);
+
+    // Also write the generated snapshot to hotel-public-site/src/generated/published-site-data.json
+    // so local builds and previews always have the latest published snapshot artifact
+    const localPublicArtifactDir = path.resolve(process.cwd(), 'hotel-public-site/src/generated');
+    if (fs.existsSync(localPublicArtifactDir)) {
+      void fs.promises
+        .writeFile(
+          path.join(localPublicArtifactDir, 'published-site-data.json'),
+          JSON.stringify(snapshotPayload, null, 2),
+          'utf-8'
+        )
+        .catch(() => {});
+    }
 
     dbService.logActivity(
       operator.id,

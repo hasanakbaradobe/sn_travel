@@ -136,12 +136,23 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
   const [tempClientId, setTempClientId] = useState('');
   const [savingClientId, setSavingClientId] = useState(false);
 
+  // Refs to prevent background SSE refreshes from overwriting active unsaved edits
+  const editingClientRef = useRef(editingClient);
+  const isEditingClientIdRef = useRef(isEditingClientId);
+  useEffect(() => {
+    editingClientRef.current = editingClient;
+  }, [editingClient]);
+  useEffect(() => {
+    isEditingClientIdRef.current = isEditingClientId;
+  }, [isEditingClientId]);
+
   const handleSaveClientId = async () => {
     if (!client || !tempClientId.trim()) return;
     setSavingClientId(true);
     setProfileError(null);
     try {
       await api.updateClient(client.id, { client_id: tempClientId.trim() });
+      isEditingClientIdRef.current = false;
       setIsEditingClientId(false);
       fetchClientData(true);
       if (onRefreshData) onRefreshData();
@@ -206,22 +217,26 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
       setCountries(ctrs);
       setHotelsList(htls);
       if (Array.isArray(usrs) && usrs.length > 0) setUsersList(usrs);
-      setTempClientId(data.client_id || '');
-      setEditFormData({
-        client_id: data.client_id || '',
-        full_name: data.full_name,
-        passport_number: data.passport_number,
-        country: data.country,
-        phone: data.phone || '',
-        whatsapp: data.whatsapp || '',
-        email: data.email || '',
-        date_of_birth: data.date_of_birth ? String(data.date_of_birth).slice(0, 10) : '',
-        address: data.address || '',
-        occupation: data.occupation || '',
-        notes: data.notes || '',
-        google_drive_url: data.google_drive_url || '',
-        photo_url: data.photo_url || '',
-      });
+      if (!isEditingClientIdRef.current) {
+        setTempClientId(data.client_id || '');
+      }
+      if (!editingClientRef.current) {
+        setEditFormData({
+          client_id: data.client_id || '',
+          full_name: data.full_name,
+          passport_number: data.passport_number,
+          country: data.country,
+          phone: data.phone || '',
+          whatsapp: data.whatsapp || '',
+          email: data.email || '',
+          date_of_birth: data.date_of_birth ? String(data.date_of_birth).slice(0, 10) : '',
+          address: data.address || '',
+          occupation: data.occupation || '',
+          notes: data.notes || '',
+          google_drive_url: data.google_drive_url || '',
+          photo_url: data.photo_url || '',
+        });
+      }
     } catch (err) {
       console.error('Failed to load client profile', err);
     } finally {
@@ -364,8 +379,9 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
       await api.toggleTaskStatus(taskId);
       fetchClientData(true);
       if (onRefreshData) onRefreshData();
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to toggle task', err);
+      setProfileError(err?.message || 'Failed to update task status. Please try again.');
     }
   };
 
@@ -380,6 +396,7 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
       if (onRefreshData) onRefreshData();
     } catch (err: any) {
       console.error('Failed to toggle follow-up status', err);
+      setProfileError(err?.message || 'Failed to update follow-up status. Please try again.');
     }
   };
 
@@ -410,6 +427,7 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
       setInvoiceToDelete(null);
     } catch (err: any) {
       console.error('Failed to delete invoice', err);
+      setProfileError(err?.message || 'Failed to delete invoice. Please try again.');
     } finally {
       setDeletingInvoice(false);
     }
@@ -447,6 +465,7 @@ export const ClientProfileView: React.FC<ClientProfileViewProps> = ({
     setProfileError(null);
     try {
       await api.updateClient(client.id, editFormData);
+      editingClientRef.current = false;
       setEditingClient(false);
       fetchClientData(true);
       if (onRefreshData) onRefreshData();

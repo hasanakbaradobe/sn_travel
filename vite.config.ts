@@ -55,8 +55,13 @@ function expressApiPlugin(): Plugin {
         apiApp.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
           console.error('[API Error in Middleware]:', err);
           if (!res.headersSent) {
-            res.status(err.status || 500).json({
-              error: err.message || 'An internal server error occurred',
+            const status = Number(err?.status) || 500;
+            const safeMessage =
+              err?.expose || (status >= 400 && status < 500)
+                ? err?.message || 'Request could not be processed'
+                : 'An internal server error occurred. Please try again.';
+            res.status(status).json({
+              error: safeMessage,
             });
           }
         });
@@ -79,9 +84,14 @@ function expressApiPlugin(): Plugin {
               // NEVER let an API request pass through to Vite's HTML index middleware
               if (err) {
                 if (!res.headersSent) {
-                  res.statusCode = err.status || 500;
+                  const status = Number(err?.status) || 500;
+                  const safeMessage =
+                    err?.expose || (status >= 400 && status < 500)
+                      ? err?.message || 'Request could not be processed'
+                      : 'Internal Server Error';
+                  res.statusCode = status;
                   res.setHeader('Content-Type', 'application/json');
-                  res.end(JSON.stringify({ error: err.message || 'Internal Server Error' }));
+                  res.end(JSON.stringify({ error: safeMessage }));
                 }
               } else if (!res.writableEnded) {
                 res.statusCode = 404;
@@ -93,7 +103,7 @@ function expressApiPlugin(): Plugin {
             if (!res.headersSent) {
               res.statusCode = 500;
               res.setHeader('Content-Type', 'application/json');
-              res.end(JSON.stringify({ error: err?.message || 'API initialization error' }));
+              res.end(JSON.stringify({ error: 'API initialization error' }));
             }
           }
         } else {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Calendar,
@@ -66,27 +66,35 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
+  const initializedAppIdRef = useRef<number | null>(null);
+
   useEffect(() => {
-    if (application && isOpen) {
-      setCurrentStatus(application.status);
-      setSelectedVisaTypeId(application.visa_type_id);
-      const parsedFlight = parseFlightSchedule(
-        application.notes,
-        application.status === 'Upcoming' ? application.delivery_date : null
-      );
-      setFlightDepartureDate(parsedFlight.departureDate);
-      setFlightDepartureTime(parsedFlight.departureTime);
-      setFlightArrivalDate(parsedFlight.arrivalDate);
-      setFlightArrivalTime(parsedFlight.arrivalTime);
-      setDeliveryDate(
-        application.status !== 'Upcoming' && application.delivery_date
-          ? String(application.delivery_date).slice(0, 10)
-          : ''
-      );
-      setNotes(parsedFlight.cleanNotes || '');
-      setError(null);
-      setShowReturnedWarning(false);
+    if (!isOpen || !application) {
+      initializedAppIdRef.current = null;
+      return;
     }
+    if (initializedAppIdRef.current === application.id) {
+      return;
+    }
+    initializedAppIdRef.current = application.id;
+    setCurrentStatus(application.status);
+    setSelectedVisaTypeId(application.visa_type_id);
+    const parsedFlight = parseFlightSchedule(
+      application.notes,
+      application.status === 'Upcoming' ? application.delivery_date : null
+    );
+    setFlightDepartureDate(parsedFlight.departureDate);
+    setFlightDepartureTime(parsedFlight.departureTime);
+    setFlightArrivalDate(parsedFlight.arrivalDate);
+    setFlightArrivalTime(parsedFlight.arrivalTime);
+    setDeliveryDate(
+      application.status !== 'Upcoming' && application.delivery_date
+        ? String(application.delivery_date).slice(0, 10)
+        : ''
+    );
+    setNotes(parsedFlight.cleanNotes || '');
+    setError(null);
+    setShowReturnedWarning(false);
   }, [application, isOpen]);
 
   if (!isOpen || !application) return null;

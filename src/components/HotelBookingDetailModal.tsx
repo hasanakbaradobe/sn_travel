@@ -148,10 +148,30 @@ export const HotelBookingDetailModal: React.FC<HotelBookingDetailModalProps> = (
 
   const staySegments = useMemo(() => getBookingStaySegments(booking), [booking]);
   const bookingGuests = useMemo(() => getBookingGuests(booking), [booking]);
+  const initializedSessionRef = useRef<string | null>(null);
+  const isActivelyEditingRef = useRef(false);
 
-  // Initialize form state when modal opens or booking changes
   useEffect(() => {
-    if (booking && isOpen) {
+    isActivelyEditingRef.current =
+      isEditing ||
+      Boolean(editingSegmentId) ||
+      showAddHotelPanel ||
+      showAddRoommate ||
+      showQuickAdd;
+  }, [isEditing, editingSegmentId, showAddHotelPanel, showAddRoommate, showQuickAdd]);
+
+  // Initialize form state when modal opens or switches booking, without wiping unsaved edits on SSE refreshes
+  useEffect(() => {
+    if (!booking || !isOpen) {
+      initializedSessionRef.current = null;
+      return;
+    }
+
+    const sessionKey = `${booking.id}|${Boolean(initialOpenChangeHotel)}|${Boolean(initialOpenAddRoommate)}|${Boolean(initialOpenQuickPayment)}`;
+    const isNewSession = initializedSessionRef.current !== sessionKey;
+
+    if (isNewSession) {
+      initializedSessionRef.current = sessionKey;
       setStatus(booking.status);
       setComment(booking.comment || '');
       setCheckInDate(booking.check_in_date ? String(booking.check_in_date).slice(0, 10) : '');
@@ -186,6 +206,13 @@ export const HotelBookingDetailModal: React.FC<HotelBookingDetailModalProps> = (
       }
 
       setShowAddHotelPanel(Boolean(initialOpenChangeHotel));
+    } else if (!isActivelyEditingRef.current) {
+      // Gently refresh read-only values when the user is not actively editing
+      setStatus(booking.status);
+      setComment(booking.comment || '');
+      setCheckInDate(booking.check_in_date ? String(booking.check_in_date).slice(0, 10) : '');
+      setCheckOutDate(booking.check_out_date ? String(booking.check_out_date).slice(0, 10) : '');
+      setPriceInput(getBookingPriceString(booking));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [booking, isOpen, initialOpenChangeHotel, initialOpenAddRoommate, initialOpenQuickPayment]);

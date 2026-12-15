@@ -51,8 +51,13 @@ app.use('/api', apiRouter);
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   console.error('[API Error]:', err);
   if (!res.headersSent) {
-    res.status(err.status || 500).json({
-      error: err.message || 'An internal server error occurred',
+    const status = Number(err?.status) || 500;
+    const safeMessage =
+      err?.expose || (status >= 400 && status < 500)
+        ? err?.message || 'Request could not be processed'
+        : 'An internal server error occurred. Please try again.';
+    res.status(status).json({
+      error: safeMessage,
     });
   }
 });

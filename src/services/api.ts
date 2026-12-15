@@ -262,12 +262,13 @@ class ApiService {
     const { skipCache, cacheTtl, suppressAuthError, ...fetchOptions } = options;
     const method = (fetchOptions.method || 'GET').toUpperCase();
     const isIdempotentGet = method === 'GET';
-    const maxAttempts = isIdempotentGet ? 2 : 1;
+    const isRetryableOnGateway = method === 'GET' || method === 'PUT';
+    const maxAttempts = isRetryableOnGateway ? 2 : 1;
     const isLongOperation =
       endpoint.startsWith('/scan-passport') ||
       endpoint.startsWith('/db/sync') ||
       endpoint.startsWith('/db/restore');
-    const timeoutMs = isLongOperation ? 60000 : 20000;
+    const timeoutMs = isLongOperation ? 60000 : 30000;
 
     let lastError: any = null;
 
@@ -289,13 +290,13 @@ class ApiService {
         const contentType = response.headers.get('content-type') || '';
 
         if (!response.ok) {
-          // Retry once on transient gateway/server overload responses for GET requests
+          // Retry once on transient gateway/server unavailable responses for idempotent GET/PUT requests
           if (
-            isIdempotentGet &&
+            isRetryableOnGateway &&
             attempt < maxAttempts &&
             (response.status === 502 || response.status === 503 || response.status === 504)
           ) {
-            await new Promise((r) => setTimeout(r, 600));
+            await new Promise((r) => setTimeout(r, 800));
             continue;
           }
 
