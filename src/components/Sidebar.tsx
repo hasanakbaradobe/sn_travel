@@ -281,20 +281,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         }`}
         onScroll={hideTooltip}
       >
-        <div
-          className={`transition-all duration-300 ${
-            isMinimized ? 'px-0 pb-2.5 flex justify-center' : 'px-3 pb-2'
-          }`}
-        >
-          {isMinimized ? (
-            <span className="block w-6 h-px bg-slate-700/80 rounded-full" />
-          ) : (
-            <span className="text-[11px] font-semibold tracking-wider uppercase text-slate-400 whitespace-nowrap">
-              Navigation
-            </span>
-          )}
-        </div>
-
         {navItems.map((item) => {
           const isActive = currentTab === item.id;
           return (
