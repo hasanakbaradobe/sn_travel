@@ -170,7 +170,7 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 cursor-pointer"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 cursor-pointer"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -182,21 +182,21 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
         }}
       />
       <div
-        className="relative bg-white rounded-2xl shadow-xl border border-slate-200 max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150 cursor-default"
+        className="relative bg-white rounded-2xl shadow-xl border border-slate-200 max-w-lg w-full max-h-[92dvh] sm:max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150 cursor-default"
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
-          <div>
-            <div className="text-xs text-sky-400 font-mono font-medium">{application.application_id}</div>
-            <h2 className="font-bold text-base">Update Application Status &amp; Visa Type</h2>
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-900 text-white flex items-center justify-between shrink-0 gap-2">
+          <div className="min-w-0">
+            <div className="text-xs text-sky-400 font-mono font-medium truncate">{application.application_id}</div>
+            <h2 className="font-bold text-sm sm:text-base leading-snug">Update Application Status &amp; Visa Type</h2>
           </div>
-          <button onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">
+          <button onClick={onClose} className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 shrink-0 cursor-pointer">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
+        <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1">
           {error && (
             <div className="p-3 bg-red-50 text-red-700 text-xs rounded-lg flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -270,14 +270,15 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
 
           {/* Special Delivery / Collection / Upcoming Date Container */}
           {isDateRequiredStatus ? (
-            <div className="p-4 bg-emerald-50 border border-emerald-300 rounded-xl space-y-2 animate-in fade-in duration-150">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
-                  <Calendar className="w-4 h-4 text-emerald-700" />
-                  <span>Collection Date / Scheduled Delivery</span> <span className="text-red-500">*</span>
+            <div className="p-3.5 sm:p-4 bg-emerald-50 border border-emerald-300 rounded-xl space-y-2 animate-in fade-in duration-150">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2">
+                <label className="text-xs font-bold text-emerald-950 flex flex-wrap items-center gap-1.5 leading-snug">
+                  <Calendar className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>Collection Date / Scheduled Delivery</span>
+                  <span className="text-red-500">*</span>
                 </label>
-                <span className="text-[10px] bg-emerald-200 text-emerald-900 font-semibold px-2 py-0.5 rounded-full flex items-center gap-1">
-                  <Sparkles className="w-2.5 h-2.5" /> Auto-creates Task
+                <span className="text-[10px] bg-emerald-200 text-emerald-900 font-semibold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 whitespace-nowrap self-start sm:self-center shrink-0">
+                  <Sparkles className="w-2.5 h-2.5 shrink-0" /> Auto-creates Task
                 </span>
               </div>
               <p className="text-[11px] text-emerald-800">
@@ -297,44 +298,44 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
             </div>
           ) : isOnlineReviewCompleted ? (
             <div
-              className={`p-4 border rounded-xl space-y-2 animate-in fade-in duration-150 ${
+              className={`p-3.5 sm:p-4 border rounded-xl space-y-2.5 animate-in fade-in duration-150 ${
                 deliveryDate
                   ? 'bg-emerald-50 border-emerald-300'
                   : 'bg-amber-50 border-amber-300'
               }`}
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <label
-                  className={`text-xs font-bold flex items-center gap-1.5 ${
+                  className={`text-xs font-bold flex flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug ${
                     deliveryDate ? 'text-emerald-950' : 'text-amber-950'
                   }`}
                 >
                   {deliveryDate ? (
-                    <Calendar className="w-4 h-4 text-emerald-700" />
+                    <Calendar className="w-4 h-4 text-emerald-700 shrink-0" />
                   ) : (
-                    <AlertTriangle className="w-4 h-4 text-amber-600 animate-pulse" />
+                    <AlertTriangle className="w-4 h-4 text-amber-600 animate-pulse shrink-0" />
                   )}
-                  <span>Scheduled Delivery Date</span>
+                  <span className="whitespace-nowrap">Scheduled Delivery Date</span>
                   <span
-                    className={`text-[11px] font-medium ${
+                    className={`text-[11px] font-medium whitespace-nowrap ${
                       deliveryDate ? 'text-emerald-700' : 'text-amber-700'
                     }`}
                   >
                     (Optional — Recommended)
                   </span>
                 </label>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center justify-between sm:justify-end gap-2 self-start sm:self-center shrink-0">
                   {deliveryDate && (
                     <button
                       type="button"
                       onClick={() => setDeliveryDate('')}
-                      className="text-[11px] text-emerald-700 hover:text-emerald-900 underline cursor-pointer"
+                      className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 underline cursor-pointer"
                     >
                       Clear
                     </button>
                   )}
                   <span
-                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1 ${
+                    className={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
                       deliveryDate
                         ? 'bg-emerald-200 text-emerald-900'
                         : 'bg-amber-200 text-amber-900'
@@ -342,11 +343,11 @@ export const ApplicationStatusModal: React.FC<ApplicationStatusModalProps> = ({
                   >
                     {deliveryDate ? (
                       <>
-                        <Sparkles className="w-2.5 h-2.5" /> Auto-creates Task
+                        <Sparkles className="w-2.5 h-2.5 shrink-0" /> Auto-creates Task
                       </>
                     ) : (
                       <>
-                        <AlertTriangle className="w-2.5 h-2.5" /> Reminder Active if Blank
+                        <AlertTriangle className="w-2.5 h-2.5 shrink-0" /> Reminder Active if Blank
                       </>
                     )}
                   </span>
