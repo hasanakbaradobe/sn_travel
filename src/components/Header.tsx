@@ -165,7 +165,7 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <AlertTriangle className="w-4 h-4 text-amber-600 animate-pulse shrink-0" />
               <span className="hidden lg:inline">Delivery Date Needed</span>
-              <span className="max-sm:absolute max-sm:-top-1.5 max-sm:-right-1.5 max-sm:min-w-[18px] max-sm:h-[18px] max-sm:flex max-sm:items-center max-sm:justify-center max-sm:px-1 max-sm:ring-2 max-sm:ring-white sm:px-1.5 sm:py-0.2 rounded-full bg-amber-600 text-white text-[10px] font-extrabold leading-none">
+              <span className="absolute -top-1 -right-1 z-10 inline-flex items-center justify-center min-w-[17px] h-[17px] px-1 rounded-full bg-amber-600 text-white text-[10px] font-bold tabular-nums leading-none ring-2 ring-white shadow-xs shrink-0 sm:static sm:min-w-[20px] sm:h-5 sm:px-1.5 sm:text-[11px] sm:ring-0 sm:shadow-none">
                 {missingDeliveryApps.length}
               </span>
             </button>
