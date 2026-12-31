@@ -1368,6 +1368,10 @@ export default function App() {
           <TrustedDevicesModal
             isOpen={trustedDevicesModalOpen}
             onClose={() => setTrustedDevicesModalOpen(false)}
+            onCurrentDeviceRemoved={() => {
+              setTrustedDevicesModalOpen(false);
+              void handleLogout();
+            }}
           />
         </React.Suspense>
       )}

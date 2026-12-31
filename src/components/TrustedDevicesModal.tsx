@@ -18,6 +18,7 @@ import { TrustedDevice } from '../types';
 interface TrustedDevicesModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onCurrentDeviceRemoved?: () => void;
 }
 
 function isMobileDeviceName(name: string): boolean {
@@ -63,6 +64,7 @@ function formatExpirySummary(value: string): string {
 export const TrustedDevicesModal: React.FC<TrustedDevicesModalProps> = ({
   isOpen,
   onClose,
+  onCurrentDeviceRemoved,
 }) => {
   const [devices, setDevices] = useState<TrustedDevice[]>([]);
   const [ttlDays, setTtlDays] = useState(7);
@@ -114,12 +116,17 @@ export const TrustedDevicesModal: React.FC<TrustedDevicesModalProps> = ({
     setNotice(null);
     try {
       const res = await api.revokeTrustedDevice(device.id);
+      if (res.removed_current) {
+        onClose();
+        if (onCurrentDeviceRemoved) {
+          onCurrentDeviceRemoved();
+        } else {
+          await api.logout();
+        }
+        return;
+      }
       setDevices((prev) => prev.filter((item) => item.id !== device.id));
-      setNotice(
-        res.removed_current
-          ? 'This device is no longer trusted. You will be asked for your password the next time you sign in.'
-          : res.message || 'Device removed.'
-      );
+      setNotice(res.message || 'Device removed and signed out.');
     } catch (err: any) {
       setError(err?.message || 'Failed to remove trusted device.');
     } finally {
@@ -273,14 +280,16 @@ export const TrustedDevicesModal: React.FC<TrustedDevicesModalProps> = ({
                       type="button"
                       onClick={() => void handleRemoveDevice(device)}
                       disabled={isBusy || revokingOthers}
-                      className="self-end sm:self-center inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold transition cursor-pointer shrink-0 disabled:opacity-50"
+                      className="self-end sm:self-center inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold whitespace-nowrap transition cursor-pointer shrink-0 disabled:opacity-50"
                     >
                       {isBusy ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : device.is_current ? (
+                        <LogOut className="w-3.5 h-3.5" />
                       ) : (
                         <Trash2 className="w-3.5 h-3.5" />
                       )}
-                      <span>Remove</span>
+                      <span>{device.is_current ? 'Remove & Log out' : 'Remove'}</span>
                     </button>
                   </div>
                 );

@@ -464,22 +464,41 @@ async function resolveCurrentUserWithDevice(
     if (payload && payload.id) {
       const user = dbService.getUserById(payload.id);
       if (user && user.is_active === 1) {
-        const rawDeviceCookie = getTrustedDeviceCookie(req);
-        let trustedDeviceExpiresAt: string | null = null;
-        if (rawDeviceCookie) {
-          const deviceHash = hashTrustedDeviceToken(rawDeviceCookie);
-          const matchedDevice = await dbService.findActiveTrustedDeviceByHash(deviceHash);
-          if (matchedDevice && matchedDevice.user_id === user.id) {
-            trustedDeviceExpiresAt = matchedDevice.expires_at;
-            dbService.touchTrustedDevice(matchedDevice.id, getClientIpAddress(req));
+        // If this JWT is bound to a trusted device, confirm that device has not been revoked or expired
+        if (typeof payload.deviceId === 'number' && payload.deviceId > 0) {
+          const boundDevice = await dbService.findActiveTrustedDeviceById(payload.deviceId, user.id);
+          if (!boundDevice) {
+            if (res) {
+              appendSetCookie(res, buildAuthCookie(req, '', 0));
+            }
+            // Also check cookie below only if it belongs to a different still-active device
+          } else {
+            dbService.touchTrustedDevice(boundDevice.id, getClientIpAddress(req));
+            return {
+              user,
+              activeToken: token,
+              viaTrustedDevice: false,
+              trustedDeviceExpiresAt: boundDevice.expires_at,
+            };
           }
+        } else {
+          const rawDeviceCookie = getTrustedDeviceCookie(req);
+          let trustedDeviceExpiresAt: string | null = null;
+          if (rawDeviceCookie) {
+            const deviceHash = hashTrustedDeviceToken(rawDeviceCookie);
+            const matchedDevice = await dbService.findActiveTrustedDeviceByHash(deviceHash);
+            if (matchedDevice && matchedDevice.user_id === user.id) {
+              trustedDeviceExpiresAt = matchedDevice.expires_at;
+              dbService.touchTrustedDevice(matchedDevice.id, getClientIpAddress(req));
+            }
+          }
+          return {
+            user,
+            activeToken: token,
+            viaTrustedDevice: false,
+            trustedDeviceExpiresAt,
+          };
         }
-        return {
-          user,
-          activeToken: token,
-          viaTrustedDevice: false,
-          trustedDeviceExpiresAt,
-        };
       }
     }
   }
@@ -511,11 +530,12 @@ async function resolveCurrentUserWithDevice(
     return null;
   }
 
-  // Refresh the short-lived 24h session token without extending the fixed 7-day device expiry
+  // Refresh the short-lived 24h session token (bound to this device) without extending the fixed 7-day device expiry
   const refreshedToken = signToken({
     id: user.id,
     email: user.email,
     role: user.role,
+    deviceId: deviceRecord.id,
   });
   dbService.touchTrustedDevice(deviceRecord.id, getClientIpAddress(req));
   if (res) {
@@ -741,13 +761,6 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
   // Update last login timestamp
   dbService.updateUserLastLogin(user.id);
 
-  // Sign cryptographic token (HMAC-SHA256, 24-hour session)
-  const token = signToken({
-    id: user.id,
-    email: user.email,
-    role: user.role,
-  });
-
   // Rotate any prior trusted device cookie on explicit password sign-in
   const existingDeviceCookie = getTrustedDeviceCookie(req);
   if (existingDeviceCookie) {
@@ -755,8 +768,9 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
   }
 
   const shouldTrustDevice = typeof rememberDevice === 'boolean' ? rememberDevice : true;
-  const cookiesToSet: string[] = [buildAuthCookie(req, token, SESSION_TOKEN_TTL_SECONDS)];
   let trustedDeviceExpiresAt: string | null = null;
+  let createdDeviceId: number | undefined;
+  let deviceCookieHeader = buildTrustedDeviceCookie(req, '', 0);
 
   if (shouldTrustDevice) {
     const rawDeviceToken = generateTrustedDeviceToken();
@@ -765,7 +779,7 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
     const deviceName = describeUserAgentDevice(ua);
     const expiresAtIso = new Date(Date.now() + TRUSTED_DEVICE_TTL_MS).toISOString();
 
-    await dbService.createTrustedDevice({
+    const createdDevice = await dbService.createTrustedDevice({
       user_id: user.id,
       device_token_hash: deviceHash,
       device_name: deviceName,
@@ -774,13 +788,23 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
       expires_at: expiresAtIso,
     });
 
+    createdDeviceId = createdDevice.id;
     trustedDeviceExpiresAt = expiresAtIso;
-    cookiesToSet.push(buildTrustedDeviceCookie(req, rawDeviceToken, TRUSTED_DEVICE_MAX_AGE_SECONDS));
-  } else {
-    cookiesToSet.push(buildTrustedDeviceCookie(req, '', 0));
+    deviceCookieHeader = buildTrustedDeviceCookie(req, rawDeviceToken, TRUSTED_DEVICE_MAX_AGE_SECONDS);
   }
 
-  res.setHeader('Set-Cookie', cookiesToSet);
+  // Sign cryptographic token (HMAC-SHA256, 24-hour session, bound to deviceId when trusted)
+  const token = signToken({
+    id: user.id,
+    email: user.email,
+    role: user.role,
+    deviceId: createdDeviceId,
+  });
+
+  res.setHeader('Set-Cookie', [
+    buildAuthCookie(req, token, SESSION_TOKEN_TTL_SECONDS),
+    deviceCookieHeader,
+  ]);
 
   return res.json({
     token,
@@ -884,6 +908,7 @@ apiRouter.delete('/auth/trusted-devices/:id', async (req: Request, res: Response
   await dbService.revokeTrustedDeviceById(user.id, id);
 
   if (isCurrent) {
+    appendSetCookie(res, buildAuthCookie(req, '', 0));
     appendSetCookie(res, buildTrustedDeviceCookie(req, '', 0));
   }
 

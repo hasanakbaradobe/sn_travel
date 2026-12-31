@@ -2760,6 +2760,33 @@ export const dbService = {
     return null;
   },
 
+  async findActiveTrustedDeviceById(deviceId: number, userId: number): Promise<TrustedDeviceRecord | null> {
+    if (!Number.isInteger(deviceId) || deviceId <= 0 || !Number.isInteger(userId) || userId <= 0) {
+      return null;
+    }
+    if (!Array.isArray(store.trusted_devices)) {
+      store.trusted_devices = [];
+    }
+
+    const nowMs = Date.now();
+    const localMatch = store.trusted_devices.find(
+      (d) => d.id === deviceId && d.user_id === userId
+    );
+    if (localMatch) {
+      if (new Date(localMatch.expires_at).getTime() <= nowMs) {
+        store.trusted_devices = store.trusted_devices.filter((d) => d.id !== localMatch.id);
+        saveStore(store);
+        void runMySQLWrite(async (activePool) => {
+          await activePool.query('DELETE FROM trusted_devices WHERE id = ? AND user_id = ?', [deviceId, userId]);
+        }, { fireAndForget: true, label: 'deleteExpiredTrustedDeviceById' });
+        return null;
+      }
+      return localMatch;
+    }
+
+    return null;
+  },
+
   touchTrustedDevice(deviceId: number, ipAddress?: string | null): void {
     if (!Array.isArray(store.trusted_devices)) return;
     const rec = store.trusted_devices.find((d) => d.id === deviceId);

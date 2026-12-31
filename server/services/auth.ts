@@ -132,6 +132,7 @@ export interface AuthTokenPayload {
   id: number;
   email: string;
   role: 'super_admin' | 'admin' | 'staff';
+  deviceId?: number;
   exp: number;
   iat: number;
 }
@@ -139,7 +140,12 @@ export interface AuthTokenPayload {
 /**
  * Generates an HMAC-SHA256 signed bearer token
  */
-export function signToken(user: { id: number; email: string; role: 'super_admin' | 'admin' | 'staff' }): string {
+export function signToken(user: {
+  id: number;
+  email: string;
+  role: 'super_admin' | 'admin' | 'staff';
+  deviceId?: number;
+}): string {
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
   const iat = Date.now();
   const exp = iat + 24 * 60 * 60 * 1000; // 24-hour session
@@ -147,6 +153,7 @@ export function signToken(user: { id: number; email: string; role: 'super_admin'
     id: user.id,
     email: user.email,
     role: user.role,
+    ...(typeof user.deviceId === 'number' && user.deviceId > 0 ? { deviceId: user.deviceId } : {}),
     iat,
     exp,
   };
