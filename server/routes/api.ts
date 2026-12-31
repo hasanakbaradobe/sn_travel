@@ -18,6 +18,13 @@ import {
   checkEndpointRateLimit,
   createSseTicket,
   consumeSseTicket,
+  SESSION_TOKEN_TTL_SECONDS,
+  TRUSTED_DEVICE_TTL_DAYS,
+  TRUSTED_DEVICE_MAX_AGE_SECONDS,
+  TRUSTED_DEVICE_TTL_MS,
+  generateTrustedDeviceToken,
+  hashTrustedDeviceToken,
+  describeUserAgentDevice,
 } from '../services/auth.ts';
 import dns from 'dns';
 import fs from 'fs';
@@ -243,7 +250,10 @@ export function broadcastDataChange(eventType: string = 'data_changed', data?: a
   });
 }
 
-function getCookieToken(req: Request): string {
+const AUTH_COOKIE_NAME = 'sn_auth_token';
+const TRUSTED_DEVICE_COOKIE_NAME = 'sn_trusted_device';
+
+function getCookieValue(req: Request, cookieName: string): string {
   const cookieHeader = req.headers.cookie;
   if (!cookieHeader) return '';
   const parts = cookieHeader.split(';');
@@ -251,7 +261,7 @@ function getCookieToken(req: Request): string {
     const idx = part.indexOf('=');
     if (idx === -1) continue;
     const key = part.slice(0, idx).trim();
-    if (key === 'sn_auth_token') {
+    if (key === cookieName) {
       try {
         return decodeURIComponent(part.slice(idx + 1).trim());
       } catch {
@@ -262,12 +272,44 @@ function getCookieToken(req: Request): string {
   return '';
 }
 
-function buildAuthCookie(req: Request, value: string, maxAgeSeconds: number): string {
+function getCookieToken(req: Request): string {
+  return getCookieValue(req, AUTH_COOKIE_NAME);
+}
+
+function getTrustedDeviceCookie(req: Request): string {
+  return getCookieValue(req, TRUSTED_DEVICE_COOKIE_NAME);
+}
+
+function buildCookie(req: Request, name: string, value: string, maxAgeSeconds: number): string {
   const isSecure =
     req.secure ||
     String(req.headers['x-forwarded-proto'] || '').toLowerCase().includes('https');
-  const base = `sn_auth_token=${encodeURIComponent(value)}; Path=/; HttpOnly; Max-Age=${maxAgeSeconds}`;
+  const base = `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; Max-Age=${maxAgeSeconds}`;
   return isSecure ? `${base}; SameSite=None; Secure; Partitioned` : `${base}; SameSite=Lax`;
+}
+
+function buildAuthCookie(req: Request, value: string, maxAgeSeconds: number): string {
+  return buildCookie(req, AUTH_COOKIE_NAME, value, maxAgeSeconds);
+}
+
+function buildTrustedDeviceCookie(req: Request, value: string, maxAgeSeconds: number): string {
+  return buildCookie(req, TRUSTED_DEVICE_COOKIE_NAME, value, maxAgeSeconds);
+}
+
+function appendSetCookie(res: Response, cookieStr: string): void {
+  const existing = res.getHeader('Set-Cookie');
+  if (!existing) {
+    res.setHeader('Set-Cookie', cookieStr);
+  } else if (Array.isArray(existing)) {
+    res.setHeader('Set-Cookie', [...existing, cookieStr]);
+  } else {
+    res.setHeader('Set-Cookie', [String(existing), cookieStr]);
+  }
+}
+
+function getClientIpAddress(req: Request): string {
+  // Rely on Express's req.ip (computed safely via `app.set('trust proxy', 1)`) instead of raw spoofable X-Forwarded-For
+  return String(req.ip || req.socket.remoteAddress || '').slice(0, 64);
 }
 
 function parsePositiveId(raw: unknown): number | null {
@@ -342,7 +384,7 @@ apiRouter.all('/health', (_req: Request, res: Response) => {
 });
 
 // Real-Time Server-Sent Events Stream (placed after initial DB sync middleware; uses short-lived ticket or cookie/header auth)
-apiRouter.get('/events', (req: Request, res: Response) => {
+apiRouter.get('/events', async (req: Request, res: Response) => {
   let user = null;
 
   // 1. Prefer short-lived single-use opaque ticket (?ticket=...) — never exposes long-lived JWT in URLs/logs
@@ -353,19 +395,10 @@ apiRouter.get('/events', (req: Request, res: Response) => {
     }
   }
 
-  // 2. Fallback to Authorization header or HttpOnly session cookie
+  // 2. Fallback to Authorization header, HttpOnly session cookie, or 7-day trusted device cookie
   if (!user) {
-    let token = '';
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      token = authHeader.substring(7).trim();
-    } else {
-      token = getCookieToken(req);
-    }
-    const payload = token ? verifyToken(token) : null;
-    if (payload?.id) {
-      user = dbService.getUserById(payload.id);
-    }
+    const resolved = await resolveCurrentUserWithDevice(req, res);
+    user = resolved?.user || null;
   }
 
   if (!user || user.is_active !== 1) {
@@ -409,7 +442,15 @@ apiRouter.get('/events', (req: Request, res: Response) => {
 /**
  * Extracts and cryptographically verifies the current authenticated user from Bearer token
  */
-function getCurrentUser(req: Request) {
+async function resolveCurrentUserWithDevice(
+  req: Request,
+  res?: Response
+): Promise<{
+  user: any;
+  activeToken: string;
+  viaTrustedDevice: boolean;
+  trustedDeviceExpiresAt: string | null;
+} | null> {
   let token = '';
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
@@ -418,19 +459,75 @@ function getCurrentUser(req: Request) {
     token = getCookieToken(req);
   }
 
-  if (!token) return null;
+  if (token) {
+    const payload = verifyToken(token);
+    if (payload && payload.id) {
+      const user = dbService.getUserById(payload.id);
+      if (user && user.is_active === 1) {
+        const rawDeviceCookie = getTrustedDeviceCookie(req);
+        let trustedDeviceExpiresAt: string | null = null;
+        if (rawDeviceCookie) {
+          const deviceHash = hashTrustedDeviceToken(rawDeviceCookie);
+          const matchedDevice = await dbService.findActiveTrustedDeviceByHash(deviceHash);
+          if (matchedDevice && matchedDevice.user_id === user.id) {
+            trustedDeviceExpiresAt = matchedDevice.expires_at;
+            dbService.touchTrustedDevice(matchedDevice.id, getClientIpAddress(req));
+          }
+        }
+        return {
+          user,
+          activeToken: token,
+          viaTrustedDevice: false,
+          trustedDeviceExpiresAt,
+        };
+      }
+    }
+  }
 
-  const payload = verifyToken(token);
-  if (!payload || !payload.id) {
+  // Fallback: verify 7-day HttpOnly trusted device cookie (survives server restarts & 24h JWT expiry)
+  const rawDeviceCookie = getTrustedDeviceCookie(req);
+  if (!rawDeviceCookie) return null;
+
+  // Enforce CSRF verification on mutations BEFORE accepting cookie-based device recognition
+  if (!isCookieRequestCsrfSafe(req)) {
     return null;
   }
 
-  const user = dbService.getUserById(payload.id);
+  const deviceHash = hashTrustedDeviceToken(rawDeviceCookie);
+  const deviceRecord = await dbService.findActiveTrustedDeviceByHash(deviceHash);
+  if (!deviceRecord) {
+    if (res) {
+      appendSetCookie(res, buildTrustedDeviceCookie(req, '', 0));
+    }
+    return null;
+  }
+
+  const user = dbService.getUserById(deviceRecord.user_id);
   if (!user || user.is_active !== 1) {
+    await dbService.revokeTrustedDeviceByHash(deviceHash);
+    if (res) {
+      appendSetCookie(res, buildTrustedDeviceCookie(req, '', 0));
+    }
     return null;
   }
 
-  return user;
+  // Refresh the short-lived 24h session token without extending the fixed 7-day device expiry
+  const refreshedToken = signToken({
+    id: user.id,
+    email: user.email,
+    role: user.role,
+  });
+  dbService.touchTrustedDevice(deviceRecord.id, getClientIpAddress(req));
+  if (res) {
+    appendSetCookie(res, buildAuthCookie(req, refreshedToken, SESSION_TOKEN_TTL_SECONDS));
+  }
+
+  return {
+    user,
+    activeToken: refreshedToken,
+    viaTrustedDevice: true,
+    trustedDeviceExpiresAt: deviceRecord.expires_at,
+  };
 }
 
 function isCookieRequestCsrfSafe(req: Request): boolean {
@@ -463,33 +560,42 @@ function isCookieRequestCsrfSafe(req: Request): boolean {
 }
 
 /**
- * Middleware: Requires a valid, active authenticated user session.
+ * Middleware: Requires a valid, active authenticated user session (or valid 7-day trusted device).
  * Rejects unauthenticated requests with 401 Unauthorized and enforces CSRF checks on cookie-authenticated mutations.
  */
-function requireAuth(req: Request, res: Response, next: NextFunction) {
+async function requireAuth(req: Request, res: Response, next: NextFunction) {
   if (req.path === '/proxy-image') {
     return next();
   }
-  const user = getCurrentUser(req);
-  if (!user) {
+  try {
+    const resolved = await resolveCurrentUserWithDevice(req, res);
+    if (!resolved) {
+      return res.status(401).json({
+        error: 'Authentication required. Your session may have expired. Please sign in.',
+      });
+    }
+    if (!isCookieRequestCsrfSafe(req)) {
+      return res.status(403).json({
+        error: 'Cross-site request blocked by security policy.',
+      });
+    }
+    (req as any).user = resolved.user;
+    (req as any).activeToken = resolved.activeToken;
+    (req as any).trustedDeviceExpiresAt = resolved.trustedDeviceExpiresAt;
+    next();
+  } catch (err) {
+    console.error('[Auth] Session verification error:', err);
     return res.status(401).json({
-      error: 'Authentication required. Your session may have expired. Please sign in.',
+      error: 'Authentication required. Please sign in.',
     });
   }
-  if (!isCookieRequestCsrfSafe(req)) {
-    return res.status(403).json({
-      error: 'Cross-site request blocked by security policy.',
-    });
-  }
-  (req as any).user = user;
-  next();
 }
 
 /**
  * Middleware: Requires Super Admin privileges.
  */
 function requireSuperAdmin(req: Request, res: Response, next: NextFunction) {
-  const user = (req as any).user || getCurrentUser(req);
+  const user = (req as any).user;
   if (!user) {
     return res.status(401).json({ error: 'Authentication required. Please sign in.' });
   }
@@ -504,7 +610,7 @@ function requireSuperAdmin(req: Request, res: Response, next: NextFunction) {
  * Middleware: Requires Admin or Super Admin privileges.
  */
 function requireAdminOrSuperAdmin(req: Request, res: Response, next: NextFunction) {
-  const user = (req as any).user || getCurrentUser(req);
+  const user = (req as any).user;
   if (!user) {
     return res.status(401).json({ error: 'Authentication required. Please sign in.' });
   }
@@ -521,7 +627,7 @@ function requireAdminOrSuperAdmin(req: Request, res: Response, next: NextFunctio
 
 // Check if secret login URL protection is enabled, and validate candidate key
 apiRouter.get('/auth/secret-check', (req: Request, res: Response) => {
-  const clientIp = (req.headers['x-forwarded-for'] as string) || req.ip || req.socket.remoteAddress || 'unknown';
+  const clientIp = getClientIpAddress(req) || 'unknown';
   const rl = checkEndpointRateLimit(`secret_check:${clientIp}`, 30, 60_000);
   if (!rl.allowed) {
     return res.status(429).json({
@@ -548,16 +654,23 @@ apiRouter.get('/auth/secret-check', (req: Request, res: Response) => {
 });
 
 apiRouter.post('/auth/login', async (req: Request, res: Response) => {
-  const { email, password, secretKey } = req.body;
-  if (!email || !password) {
-    return res.status(400).json({ error: 'Email and password are required' });
+  const { email, password, secretKey, rememberDevice } = req.body || {};
+  if (
+    typeof email !== 'string' ||
+    typeof password !== 'string' ||
+    !email.trim() ||
+    !password ||
+    email.length > 254 ||
+    password.length > 256
+  ) {
+    return res.status(400).json({ error: 'Valid email and password are required' });
   }
 
   // Enforce Secret Login URL verification if enabled
   const secretSettings = dbService.getSecretLoginSettings();
   if (secretSettings.enabled) {
     const providedSecret =
-      (secretKey as string) ||
+      (typeof secretKey === 'string' ? secretKey : '') ||
       (req.headers['x-secret-key'] as string) ||
       (req.headers['x-login-secret'] as string) ||
       '';
@@ -570,11 +683,20 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
     }
   }
 
-  const normalizedEmail = String(email).trim().toLowerCase();
-  const clientIp = (req.headers['x-forwarded-for'] as string) || req.ip || req.socket.remoteAddress || 'unknown';
+  const normalizedEmail = email.trim().toLowerCase();
+  const clientIp = getClientIpAddress(req) || 'unknown';
   const rateLimitKey = `${clientIp}:${normalizedEmail}`;
 
-  // Rate Limiting check
+  // Per-IP ceiling blocks credential spraying across many emails
+  const ipRateCheck = checkEndpointRateLimit(`login_ip:${clientIp}`, 30, 15 * 60_000);
+  if (!ipRateCheck.allowed) {
+    return res.status(429).json({
+      error: `Too many login attempts from this network. Please try again in ${ipRateCheck.waitSeconds || 60} seconds.`,
+      waitSeconds: ipRateCheck.waitSeconds,
+    });
+  }
+
+  // Rate Limiting check per IP + email
   const rateCheck = checkLoginRateLimit(rateLimitKey);
   if (!rateCheck.allowed) {
     return res.status(429).json({
@@ -619,18 +741,50 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
   // Update last login timestamp
   dbService.updateUserLastLogin(user.id);
 
-  // Sign cryptographic token (HMAC-SHA256, 24-hour expiration)
+  // Sign cryptographic token (HMAC-SHA256, 24-hour session)
   const token = signToken({
     id: user.id,
     email: user.email,
     role: user.role,
   });
 
-  // Also set HttpOnly session cookie as a resilient fallback (e.g., Brave Shields / storage partitioning)
-  res.setHeader('Set-Cookie', buildAuthCookie(req, token, 24 * 60 * 60));
+  // Rotate any prior trusted device cookie on explicit password sign-in
+  const existingDeviceCookie = getTrustedDeviceCookie(req);
+  if (existingDeviceCookie) {
+    await dbService.revokeTrustedDeviceByHash(hashTrustedDeviceToken(existingDeviceCookie)).catch(() => {});
+  }
+
+  const shouldTrustDevice = typeof rememberDevice === 'boolean' ? rememberDevice : true;
+  const cookiesToSet: string[] = [buildAuthCookie(req, token, SESSION_TOKEN_TTL_SECONDS)];
+  let trustedDeviceExpiresAt: string | null = null;
+
+  if (shouldTrustDevice) {
+    const rawDeviceToken = generateTrustedDeviceToken();
+    const deviceHash = hashTrustedDeviceToken(rawDeviceToken);
+    const ua = String(req.headers['user-agent'] || '').slice(0, 255);
+    const deviceName = describeUserAgentDevice(ua);
+    const expiresAtIso = new Date(Date.now() + TRUSTED_DEVICE_TTL_MS).toISOString();
+
+    await dbService.createTrustedDevice({
+      user_id: user.id,
+      device_token_hash: deviceHash,
+      device_name: deviceName,
+      ip_address: clientIp,
+      user_agent: ua,
+      expires_at: expiresAtIso,
+    });
+
+    trustedDeviceExpiresAt = expiresAtIso;
+    cookiesToSet.push(buildTrustedDeviceCookie(req, rawDeviceToken, TRUSTED_DEVICE_MAX_AGE_SECONDS));
+  } else {
+    cookiesToSet.push(buildTrustedDeviceCookie(req, '', 0));
+  }
+
+  res.setHeader('Set-Cookie', cookiesToSet);
 
   return res.json({
     token,
+    trusted_device_expires_at: trustedDeviceExpiresAt,
     user: {
       id: user.id,
       name: user.name,
@@ -642,8 +796,18 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
   });
 });
 
-apiRouter.post('/auth/logout', (req: Request, res: Response) => {
-  res.setHeader('Set-Cookie', buildAuthCookie(req, '', 0));
+apiRouter.post('/auth/logout', async (req: Request, res: Response) => {
+  if (!isCookieRequestCsrfSafe(req)) {
+    return res.status(403).json({ error: 'Cross-site logout request rejected.' });
+  }
+  const existingDeviceCookie = getTrustedDeviceCookie(req);
+  if (existingDeviceCookie) {
+    await dbService.revokeTrustedDeviceByHash(hashTrustedDeviceToken(existingDeviceCookie)).catch(() => {});
+  }
+  res.setHeader('Set-Cookie', [
+    buildAuthCookie(req, '', 0),
+    buildTrustedDeviceCookie(req, '', 0),
+  ]);
   return res.json({ success: true });
 });
 
@@ -667,14 +831,12 @@ apiRouter.post('/events/ticket', (req: Request, res: Response) => {
 
 apiRouter.get('/auth/me', (req: Request, res: Response) => {
   const user = (req as any).user;
-  const authHeader = req.headers.authorization;
-  const activeToken =
-    authHeader && authHeader.startsWith('Bearer ')
-      ? authHeader.substring(7).trim()
-      : getCookieToken(req);
+  const activeToken = (req as any).activeToken || '';
+  const trustedDeviceExpiresAt = (req as any).trustedDeviceExpiresAt || null;
 
   return res.json({
     token: activeToken || undefined,
+    trusted_device_expires_at: trustedDeviceExpiresAt,
     user: {
       id: user.id,
       name: user.name,
@@ -683,6 +845,61 @@ apiRouter.get('/auth/me', (req: Request, res: Response) => {
       last_login_at: user.last_login_at || null,
       created_at: user.created_at,
     },
+  });
+});
+
+// List active trusted devices for the signed-in user (never exposes raw tokens or hashes)
+apiRouter.get('/auth/trusted-devices', (req: Request, res: Response) => {
+  const user = (req as any).user;
+  const rawDeviceCookie = getTrustedDeviceCookie(req);
+  const currentHash = rawDeviceCookie ? hashTrustedDeviceToken(rawDeviceCookie) : '';
+  const devices = dbService.getTrustedDevicesForUser(user.id).map((d) => ({
+    id: d.id,
+    device_name: d.device_name,
+    ip_address: d.ip_address || null,
+    last_used_at: d.last_used_at,
+    expires_at: d.expires_at,
+    created_at: d.created_at,
+    is_current: Boolean(currentHash && d.device_token_hash === currentHash),
+  }));
+  return res.json({ devices, ttl_days: TRUSTED_DEVICE_TTL_DAYS });
+});
+
+// Revoke a single trusted device belonging to the signed-in user
+apiRouter.delete('/auth/trusted-devices/:id', async (req: Request, res: Response) => {
+  const user = (req as any).user;
+  const id = parsePositiveId(req.params.id);
+  if (!id) {
+    return res.status(400).json({ error: 'Invalid device ID' });
+  }
+
+  const rawDeviceCookie = getTrustedDeviceCookie(req);
+  const currentHash = rawDeviceCookie ? hashTrustedDeviceToken(rawDeviceCookie) : '';
+  const target = dbService.getTrustedDevicesForUser(user.id).find((d) => d.id === id);
+  if (!target) {
+    return res.status(404).json({ error: 'Trusted device not found' });
+  }
+
+  const isCurrent = Boolean(currentHash && target.device_token_hash === currentHash);
+  await dbService.revokeTrustedDeviceById(user.id, id);
+
+  if (isCurrent) {
+    appendSetCookie(res, buildTrustedDeviceCookie(req, '', 0));
+  }
+
+  return res.json({ success: true, removed_current: isCurrent, message: 'Device removed.' });
+});
+
+// Revoke all other trusted devices belonging to the signed-in user
+apiRouter.post('/auth/trusted-devices/revoke-others', async (req: Request, res: Response) => {
+  const user = (req as any).user;
+  const rawDeviceCookie = getTrustedDeviceCookie(req);
+  const currentHash = rawDeviceCookie ? hashTrustedDeviceToken(rawDeviceCookie) : null;
+  const removed = await dbService.revokeAllTrustedDevicesForUser(user.id, currentHash);
+  return res.json({
+    success: true,
+    revoked_count: removed,
+    message: removed > 0 ? `Signed out ${removed} other trusted ${removed === 1 ? 'device' : 'devices'}.` : 'No other trusted devices were active.',
   });
 });
 
@@ -737,9 +954,15 @@ apiRouter.get('/bootstrap', (req: Request, res: Response) => {
 
 apiRouter.post('/auth/change-password', async (req: Request, res: Response) => {
   const currentUser = (req as any).user;
-  const { current_password, new_password } = req.body;
+  const { current_password, new_password } = req.body || {};
 
-  if (!current_password || !new_password) {
+  if (
+    typeof current_password !== 'string' ||
+    typeof new_password !== 'string' ||
+    !current_password ||
+    !new_password ||
+    current_password.length > 256
+  ) {
     return res.status(400).json({ error: 'Current password and new password are required' });
   }
 
@@ -756,8 +979,11 @@ apiRouter.post('/auth/change-password', async (req: Request, res: Response) => {
 
   const newHash = hashPassword(new_password);
   await dbService.updateUser(currentUser.id, { password_hash: newHash }, currentUser.id);
+  // Revoke all trusted devices after a password change so other devices must re-authenticate
+  await dbService.revokeAllTrustedDevicesForUser(currentUser.id);
+  appendSetCookie(res, buildTrustedDeviceCookie(req, '', 0));
 
-  return res.json({ message: 'Password changed successfully' });
+  return res.json({ message: 'Password changed successfully. Trusted devices have been reset for security.' });
 });
 
 // --------------------------------------------------------------------------
@@ -1744,6 +1970,11 @@ apiRouter.put('/users/:id', requireSuperAdmin, async (req: Request, res: Respons
   const updated = await dbService.updateUser(id, dataToUpdate, currentUser.id);
   if (!updated) {
     return res.status(404).json({ error: 'User not found' });
+  }
+
+  // Immediately revoke trusted devices if an admin resets a user's password or deactivates their account
+  if (dataToUpdate.password_hash || dataToUpdate.is_active === 0) {
+    await dbService.revokeAllTrustedDevicesForUser(id);
   }
 
   return res.json({

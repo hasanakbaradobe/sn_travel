@@ -8,7 +8,7 @@
 import mysql from 'mysql2/promise';
 import fs from 'fs';
 import path from 'path';
-import { hashPassword } from '../services/auth.ts';
+import { hashPassword, timingSafeEqualStrings } from '../services/auth.ts';
 
 function sanitizeSafeClientUrl(rawUrl: string | null | undefined, allowDataImage = false): string | null {
   if (!rawUrl || typeof rawUrl !== 'string') return null;
@@ -130,9 +130,9 @@ async function probeMySQLConnection(force = false): Promise<boolean> {
 async function ensureMySQLSchemaOnce(): Promise<void> {
   if (!pool || !isConnectedToMySQL || schemaInitialized) return;
 
-  // Fast-path skip if schema_migrations_v6 was already loaded in Phase 1 settings
+  // Fast-path skip if schema_migrations_v7 was already loaded in Phase 1 settings
   const alreadyMigrated = (store?.settings || []).some(
-    (s: any) => s.setting_key === 'schema_migrations_v6' && String(s.setting_value) === '1'
+    (s: any) => s.setting_key === 'schema_migrations_v7' && String(s.setting_value) === '1'
   );
   if (alreadyMigrated) {
     schemaInitialized = true;
@@ -264,6 +264,21 @@ async function ensureMySQLSchemaOnce(): Promise<void> {
               updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
               INDEX idx_email_templates_active (is_active),
               INDEX idx_email_templates_order (display_order)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+          `),
+          conn.query(`
+            CREATE TABLE IF NOT EXISTS trusted_devices (
+              id INT AUTO_INCREMENT PRIMARY KEY,
+              user_id INT NOT NULL,
+              device_token_hash CHAR(64) NOT NULL UNIQUE,
+              device_name VARCHAR(160) NOT NULL,
+              ip_address VARCHAR(64) DEFAULT NULL,
+              user_agent VARCHAR(255) DEFAULT NULL,
+              last_used_at DATETIME NOT NULL,
+              expires_at DATETIME NOT NULL,
+              created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+              INDEX idx_trusted_devices_user (user_id),
+              INDEX idx_trusted_devices_expires (expires_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
           `),
         ]);
@@ -463,7 +478,7 @@ async function ensureMySQLSchemaOnce(): Promise<void> {
         // Persist one-time migration marker so future restarts skip all DDL/INFORMATION_SCHEMA queries
         await conn
           .query(
-            "INSERT INTO settings (setting_key, setting_value) VALUES ('schema_migrations_v6', '1') ON DUPLICATE KEY UPDATE setting_value = '1'"
+            "INSERT INTO settings (setting_key, setting_value) VALUES ('schema_migrations_v7', '1') ON DUPLICATE KEY UPDATE setting_value = '1'"
           )
           .catch(() => {});
         schemaInitialized = true;
@@ -587,6 +602,18 @@ interface User {
   role: 'super_admin' | 'admin' | 'staff';
   is_active: number;
   last_login_at?: string | null;
+  created_at: string;
+}
+
+interface TrustedDeviceRecord {
+  id: number;
+  user_id: number;
+  device_token_hash: string;
+  device_name: string;
+  ip_address?: string | null;
+  user_agent?: string | null;
+  last_used_at: string;
+  expires_at: string;
   created_at: string;
 }
 
@@ -895,6 +922,7 @@ interface ClientEmailTemplate {
 
 interface StoreData {
   users: User[];
+  trusted_devices: TrustedDeviceRecord[];
   countries: Country[];
   clients: Client[];
   client_custom_fields: CustomField[];
@@ -1209,8 +1237,10 @@ function getInitialData(): StoreData {
     ],
     invoices: [],
     invoice_items: [],
+    trusted_devices: [],
     nextIds: {
       users: 4,
+      trusted_devices: 1,
       countries: 22,
       clients: 1,
       client_custom_fields: 7,
@@ -1351,6 +1381,12 @@ function loadStore(): StoreData {
         parsed.nextIds = parsed.nextIds || {};
         parsed.nextIds.client_email_templates =
           Math.max(...parsed.client_email_templates.map((t: any) => Number(t.id) || 0), 0) + 1;
+        needsSave = true;
+      }
+      if (!Array.isArray(parsed.trusted_devices)) {
+        parsed.trusted_devices = [];
+        parsed.nextIds = parsed.nextIds || {};
+        parsed.nextIds.trusted_devices = 1;
         needsSave = true;
       }
       if (!Array.isArray(parsed.visa_requirement_tags)) {
@@ -1947,6 +1983,7 @@ export function runMySQLWrite(
 function recalculateNextIds(): void {
   store.nextIds = {
     users: Math.max(...store.users.map(x => x.id), 0) + 1,
+    trusted_devices: Math.max(...(store.trusted_devices || []).map(x => x.id), 0) + 1,
     countries: Math.max(...store.countries.map(x => x.id), 0) + 1,
     clients: Math.max(...store.clients.map(x => x.id), 0) + 1,
     client_custom_fields: Math.max(...store.client_custom_fields.map(x => x.id), 0) + 1,
@@ -2072,8 +2109,9 @@ function applySecondaryRowsToStore(rows: {
   inv: any;
   invItems: any;
   emailTpls?: any;
+  trustedDevices?: any;
 }): void {
-  const { cf, cfv, ash, cm, al, hr, invS, invCat, inv, invItems, emailTpls } = rows;
+  const { cf, cfv, ash, cm, al, hr, invS, invCat, inv, invItems, emailTpls, trustedDevices } = rows;
   if (Array.isArray(cf)) store.client_custom_fields = cf;
   if (Array.isArray(cfv)) store.client_custom_field_values = cfv;
   if (Array.isArray(emailTpls)) {
@@ -2086,6 +2124,29 @@ function applySecondaryRowsToStore(rows: {
       body: String(t.body || ''),
       is_active: Number(t.is_active ?? 1),
       display_order: Number(t.display_order || 0),
+    }));
+  }
+  if (Array.isArray(trustedDevices)) {
+    const parseUtcIso = (utcStr: any, fallbackVal: any): string => {
+      if (typeof utcStr === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(utcStr)) {
+        return new Date(utcStr).toISOString();
+      }
+      if (fallbackVal) {
+        const d = new Date(fallbackVal);
+        if (!Number.isNaN(d.getTime())) return d.toISOString();
+      }
+      return new Date().toISOString();
+    };
+    store.trusted_devices = trustedDevices.map((d: any) => ({
+      id: Number(d.id),
+      user_id: Number(d.user_id),
+      device_token_hash: String(d.device_token_hash || ''),
+      device_name: String(d.device_name || 'Unknown device'),
+      ip_address: d.ip_address ? String(d.ip_address) : null,
+      user_agent: d.user_agent ? String(d.user_agent) : null,
+      last_used_at: parseUtcIso(d.last_used_at_utc, d.last_used_at),
+      expires_at: parseUtcIso(d.expires_at_utc, d.expires_at),
+      created_at: parseUtcIso(d.created_at_utc, d.created_at),
     }));
   }
   if (Array.isArray(ash)) store.application_status_history = ash;
@@ -2226,6 +2287,11 @@ async function syncSecondaryFromMySQL(): Promise<void> {
     'SELECT * FROM invoices ORDER BY id DESC',
     'SELECT * FROM invoice_items',
     'SELECT * FROM client_email_templates ORDER BY display_order ASC, id ASC',
+    `SELECT id, user_id, device_token_hash, device_name, ip_address, user_agent,
+            DATE_FORMAT(last_used_at, '%Y-%m-%dT%H:%i:%sZ') AS last_used_at_utc,
+            DATE_FORMAT(expires_at, '%Y-%m-%dT%H:%i:%sZ') AS expires_at_utc,
+            DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%sZ') AS created_at_utc
+     FROM trusted_devices WHERE expires_at > UTC_TIMESTAMP() ORDER BY last_used_at DESC`,
   ];
 
   const results = await runWithConcurrency(
@@ -2236,8 +2302,8 @@ async function syncSecondaryFromMySQL(): Promise<void> {
   if (results.every((r) => !r.ok)) return;
   if (lastLocalMutationTime > syncStart) return;
 
-  const [cf, cfv, ash, cm, al, hr, invS, invCat, inv, invItems, emailTpls] = results.map((r) => r.rows);
-  applySecondaryRowsToStore({ cf, cfv, ash, cm, al, hr, invS, invCat, inv, invItems, emailTpls });
+  const [cf, cfv, ash, cm, al, hr, invS, invCat, inv, invItems, emailTpls, trustedDevices] = results.map((r) => r.rows);
+  applySecondaryRowsToStore({ cf, cfv, ash, cm, al, hr, invS, invCat, inv, invItems, emailTpls, trustedDevices });
   recalculateNextIds();
 
   const afterFingerprint = computeStoreFingerprint(store);
@@ -2304,6 +2370,11 @@ async function syncFromMySQL(force = false): Promise<void> {
         'SELECT * FROM invoices ORDER BY id DESC',
         'SELECT * FROM invoice_items',
         'SELECT * FROM client_email_templates ORDER BY display_order ASC, id ASC',
+        `SELECT id, user_id, device_token_hash, device_name, ip_address, user_agent,
+                DATE_FORMAT(last_used_at, '%Y-%m-%dT%H:%i:%sZ') AS last_used_at_utc,
+                DATE_FORMAT(expires_at, '%Y-%m-%dT%H:%i:%sZ') AS expires_at_utc,
+                DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%sZ') AS created_at_utc
+         FROM trusted_devices WHERE expires_at > UTC_TIMESTAMP() ORDER BY last_used_at DESC`,
       ];
 
       // Run in controlled batches of 6 concurrent queries to stay within shared MySQL connection limits while staying fast
@@ -2325,11 +2396,11 @@ async function syncFromMySQL(force = false): Promise<void> {
         return;
       }
 
-      const [u, c, cl, cf, cfv, vt, va, ash, t, cm, al, h, hr, hb, s, fu, invS, invCat, inv, invItems, emailTpls] = results.map(
+      const [u, c, cl, cf, cfv, vt, va, ash, t, cm, al, h, hr, hb, s, fu, invS, invCat, inv, invItems, emailTpls, trustedDevices] = results.map(
         (r) => r.rows
       );
       applyCoreRowsToStore({ u, c, cl, vt, va, t, h, hb, s, fu });
-      applySecondaryRowsToStore({ cf, cfv, ash, cm, al, hr, invS, invCat, inv, invItems, emailTpls });
+      applySecondaryRowsToStore({ cf, cfv, ash, cm, al, hr, invS, invCat, inv, invItems, emailTpls, trustedDevices });
       recalculateNextIds();
 
       const wasInitial = !hasCompletedInitialSync;
@@ -2543,6 +2614,233 @@ export const dbService = {
     }, { fireAndForget: true, label: 'updateUserLastLogin' });
   },
 
+  // --------------------------------------------------------------------------
+  // 7-Day Trusted Devices Management
+  // --------------------------------------------------------------------------
+  async createTrustedDevice(data: {
+    user_id: number;
+    device_token_hash: string;
+    device_name: string;
+    ip_address?: string | null;
+    user_agent?: string | null;
+    expires_at: string;
+  }): Promise<TrustedDeviceRecord> {
+    if (!Array.isArray(store.trusted_devices)) {
+      store.trusted_devices = [];
+    }
+
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    // Prune expired records in memory
+    store.trusted_devices = store.trusted_devices.filter(
+      (d) => new Date(d.expires_at).getTime() > nowMs
+    );
+
+    // Keep at most 15 active trusted devices per user (drop oldest first in both memory and MySQL)
+    const userDevices = store.trusted_devices
+      .filter((d) => d.user_id === data.user_id)
+      .sort((a, b) => new Date(a.last_used_at).getTime() - new Date(b.last_used_at).getTime());
+    const evictedIds: number[] = [];
+    if (userDevices.length >= 15) {
+      const toDrop = userDevices.slice(0, userDevices.length - 14);
+      toDrop.forEach((d) => evictedIds.push(d.id));
+      const dropIds = new Set(evictedIds);
+      store.trusted_devices = store.trusted_devices.filter((d) => !dropIds.has(d.id));
+    }
+
+    const id = nextEntityId('trusted_devices', store.trusted_devices);
+    const expiresAtMs = new Date(data.expires_at).getTime();
+    const ttlSeconds = Math.max(60, Math.round((expiresAtMs - nowMs) / 1000));
+    const record: TrustedDeviceRecord = {
+      id,
+      user_id: Number(data.user_id),
+      device_token_hash: String(data.device_token_hash),
+      device_name: String(data.device_name || 'Unknown device').slice(0, 160),
+      ip_address: data.ip_address ? String(data.ip_address).slice(0, 64) : null,
+      user_agent: data.user_agent ? String(data.user_agent).slice(0, 255) : null,
+      last_used_at: nowIso,
+      expires_at: new Date(expiresAtMs).toISOString(),
+      created_at: nowIso,
+    };
+
+    store.trusted_devices.push(record);
+    saveStore(store);
+
+    await runMySQLWrite(async (activePool) => {
+      await activePool.query('DELETE FROM trusted_devices WHERE expires_at <= UTC_TIMESTAMP()').catch(() => {});
+      if (evictedIds.length > 0) {
+        const placeholders = evictedIds.map(() => '?').join(', ');
+        await activePool
+          .query(`DELETE FROM trusted_devices WHERE user_id = ? AND id IN (${placeholders})`, [
+            record.user_id,
+            ...evictedIds,
+          ])
+          .catch(() => {});
+      }
+      const [result]: any = await activePool.query(
+        `INSERT INTO trusted_devices (user_id, device_token_hash, device_name, ip_address, user_agent, last_used_at, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP(), DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? SECOND), UTC_TIMESTAMP())`,
+        [
+          record.user_id,
+          record.device_token_hash,
+          record.device_name,
+          record.ip_address,
+          record.user_agent,
+          ttlSeconds,
+        ]
+      );
+      if (result && result.insertId && Number(result.insertId) !== record.id) {
+        record.id = Number(result.insertId);
+        recalculateNextIds();
+        saveStore(store);
+      }
+    }, { label: 'createTrustedDevice' });
+
+    return record;
+  },
+
+  async findActiveTrustedDeviceByHash(deviceTokenHash: string): Promise<TrustedDeviceRecord | null> {
+    if (!deviceTokenHash || typeof deviceTokenHash !== 'string' || !/^[a-f0-9]{64}$/i.test(deviceTokenHash)) {
+      return null;
+    }
+    if (!Array.isArray(store.trusted_devices)) {
+      store.trusted_devices = [];
+    }
+
+    const nowMs = Date.now();
+    const localMatch = store.trusted_devices.find(
+      (d) => typeof d.device_token_hash === 'string' && timingSafeEqualStrings(d.device_token_hash, deviceTokenHash)
+    );
+    if (localMatch) {
+      if (new Date(localMatch.expires_at).getTime() <= nowMs) {
+        store.trusted_devices = store.trusted_devices.filter((d) => d.id !== localMatch.id);
+        saveStore(store);
+        void runMySQLWrite(async (activePool) => {
+          await activePool.query('DELETE FROM trusted_devices WHERE device_token_hash = ?', [deviceTokenHash]);
+        }, { fireAndForget: true, label: 'deleteExpiredTrustedDevice' });
+        return null;
+      }
+      return localMatch;
+    }
+
+    // Fallback direct parameterized lookup in MySQL (handles multi-instance or pre-sync cold start)
+    if (pool && isConnectedToMySQL) {
+      try {
+        const [rows]: any = await pool.query(
+          `SELECT id, user_id, device_token_hash, device_name, ip_address, user_agent,
+                  DATE_FORMAT(last_used_at, '%Y-%m-%dT%H:%i:%sZ') AS last_used_at_utc,
+                  DATE_FORMAT(expires_at, '%Y-%m-%dT%H:%i:%sZ') AS expires_at_utc,
+                  DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%sZ') AS created_at_utc
+           FROM trusted_devices
+           WHERE device_token_hash = ? AND expires_at > UTC_TIMESTAMP()
+           LIMIT 1`,
+          [deviceTokenHash]
+        );
+        if (Array.isArray(rows) && rows.length > 0) {
+          const d = rows[0];
+          const hydrated: TrustedDeviceRecord = {
+            id: Number(d.id),
+            user_id: Number(d.user_id),
+            device_token_hash: String(d.device_token_hash),
+            device_name: String(d.device_name || 'Unknown device'),
+            ip_address: d.ip_address ? String(d.ip_address) : null,
+            user_agent: d.user_agent ? String(d.user_agent) : null,
+            last_used_at: d.last_used_at_utc ? new Date(d.last_used_at_utc).toISOString() : new Date().toISOString(),
+            expires_at: d.expires_at_utc ? new Date(d.expires_at_utc).toISOString() : new Date().toISOString(),
+            created_at: d.created_at_utc ? new Date(d.created_at_utc).toISOString() : new Date().toISOString(),
+          };
+          store.trusted_devices.push(hydrated);
+          return hydrated;
+        }
+      } catch {
+        // Ignore transient lookup error; user can sign in normally
+      }
+    }
+
+    return null;
+  },
+
+  touchTrustedDevice(deviceId: number, ipAddress?: string | null): void {
+    if (!Array.isArray(store.trusted_devices)) return;
+    const rec = store.trusted_devices.find((d) => d.id === deviceId);
+    if (!rec) return;
+
+    const nowMs = Date.now();
+    const lastMs = new Date(rec.last_used_at).getTime() || 0;
+    // Throttle updates to once every 15 minutes to avoid noisy writes
+    if (nowMs - lastMs < 15 * 60 * 1000) return;
+
+    rec.last_used_at = new Date(nowMs).toISOString();
+    const cleanIp = ipAddress ? String(ipAddress).slice(0, 64) : rec.ip_address || null;
+    rec.ip_address = cleanIp;
+    saveStore(store);
+
+    void runMySQLWrite(async (activePool) => {
+      await activePool.query(
+        'UPDATE trusted_devices SET last_used_at = UTC_TIMESTAMP(), ip_address = ? WHERE id = ?',
+        [cleanIp, deviceId]
+      );
+    }, { fireAndForget: true, label: 'touchTrustedDevice' });
+  },
+
+  getTrustedDevicesForUser(userId: number): TrustedDeviceRecord[] {
+    if (!Array.isArray(store.trusted_devices)) return [];
+    const nowMs = Date.now();
+    return store.trusted_devices
+      .filter((d) => d.user_id === userId && new Date(d.expires_at).getTime() > nowMs)
+      .sort((a, b) => new Date(b.last_used_at).getTime() - new Date(a.last_used_at).getTime());
+  },
+
+  async revokeTrustedDeviceByHash(deviceTokenHash: string): Promise<boolean> {
+    if (!deviceTokenHash || !Array.isArray(store.trusted_devices)) return false;
+    const beforeLen = store.trusted_devices.length;
+    store.trusted_devices = store.trusted_devices.filter((d) => d.device_token_hash !== deviceTokenHash);
+    if (store.trusted_devices.length !== beforeLen) {
+      saveStore(store);
+    }
+    await runMySQLWrite(async (activePool) => {
+      await activePool.query('DELETE FROM trusted_devices WHERE device_token_hash = ?', [deviceTokenHash]);
+    }, { label: 'revokeTrustedDeviceByHash' });
+    return true;
+  },
+
+  async revokeTrustedDeviceById(userId: number, deviceId: number): Promise<boolean> {
+    if (!Array.isArray(store.trusted_devices)) return false;
+    const idx = store.trusted_devices.findIndex((d) => d.id === deviceId && d.user_id === userId);
+    if (idx === -1) return false;
+    store.trusted_devices.splice(idx, 1);
+    saveStore(store);
+
+    await runMySQLWrite(async (activePool) => {
+      await activePool.query('DELETE FROM trusted_devices WHERE id = ? AND user_id = ?', [deviceId, userId]);
+    }, { label: 'revokeTrustedDeviceById' });
+    return true;
+  },
+
+  async revokeAllTrustedDevicesForUser(userId: number, exceptHash?: string | null): Promise<number> {
+    if (!Array.isArray(store.trusted_devices)) return 0;
+    const beforeLen = store.trusted_devices.length;
+    store.trusted_devices = store.trusted_devices.filter((d) => {
+      if (d.user_id !== userId) return true;
+      if (exceptHash && d.device_token_hash === exceptHash) return true;
+      return false;
+    });
+    const removedCount = beforeLen - store.trusted_devices.length;
+    saveStore(store);
+
+    await runMySQLWrite(async (activePool) => {
+      if (exceptHash) {
+        await activePool.query(
+          'DELETE FROM trusted_devices WHERE user_id = ? AND device_token_hash <> ?',
+          [userId, exceptHash]
+        );
+      } else {
+        await activePool.query('DELETE FROM trusted_devices WHERE user_id = ?', [userId]);
+      }
+    }, { label: 'revokeAllTrustedDevicesForUser' });
+    return removedCount;
+  },
+
   async deleteUser(id: number, operatorId: number = 1) {
     const user = store.users.find(u => u.id === id);
     if (!user) return false;
@@ -2558,8 +2856,12 @@ export const dbService = {
     const idx = store.users.findIndex(u => u.id === id);
     if (idx === -1) return false;
     const [deleted] = store.users.splice(idx, 1);
+    if (Array.isArray(store.trusted_devices)) {
+      store.trusted_devices = store.trusted_devices.filter((d) => d.user_id !== id);
+    }
 
     await runMySQLWrite(async (activePool) => {
+      await activePool.query('DELETE FROM trusted_devices WHERE user_id = ?', [id]).catch(() => {});
       await activePool.query('DELETE FROM users WHERE id = ?', [id]);
     }, { label: 'deleteUser' });
 
@@ -7373,10 +7675,11 @@ export const dbService = {
     dumpTable('invoice_items', store.invoice_items || []);
     dumpTable('settings', store.settings || []);
 
-    // Also append metadata JSON block for instant 100% faithful JSON parse restore
+    // Also append metadata JSON block for instant 100% faithful JSON parse restore (excluding ephemeral trusted device hashes)
+    const { trusted_devices: _excludedTrustedDevices, ...snapshotStore } = store;
     sql += `-- ========================================================\n`;
     sql += `-- JSON_SNAPSHOT_START\n`;
-    sql += `-- ${Buffer.from(JSON.stringify(store)).toString('base64')}\n`;
+    sql += `-- ${Buffer.from(JSON.stringify(snapshotStore)).toString('base64')}\n`;
     sql += `-- JSON_SNAPSHOT_END\n`;
     sql += `-- ========================================================\n\n`;
     sql += `SET FOREIGN_KEY_CHECKS = 1;\n`;

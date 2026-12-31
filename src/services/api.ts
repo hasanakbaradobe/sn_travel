@@ -5,6 +5,7 @@
 
 import {
   User,
+  TrustedDevice,
   Client,
   ClientProfileDetails,
   CustomField,
@@ -373,11 +374,17 @@ class ApiService {
   async login(
     email: string,
     password: string,
-    secretKey?: string
-  ): Promise<{ token: string; user: User; bootstrap?: BootstrapPayload }> {
-    const res = await this.request<{ token: string; user: User; bootstrap?: BootstrapPayload }>('/auth/login', {
+    secretKey?: string,
+    rememberDevice: boolean = true
+  ): Promise<{ token: string; user: User; bootstrap?: BootstrapPayload; trusted_device_expires_at?: string | null }> {
+    const res = await this.request<{
+      token: string;
+      user: User;
+      bootstrap?: BootstrapPayload;
+      trusted_device_expires_at?: string | null;
+    }>('/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password, secretKey }),
+      body: JSON.stringify({ email, password, secretKey, rememberDevice }),
     });
     this.setCurrentUser(res.user, res.token);
     if (res.bootstrap && res.user?.id) {
@@ -417,7 +424,7 @@ class ApiService {
       suppressAuthError: options?.suppressAuthError,
     });
     this.currentUser = res.user;
-    if (res.token && !this.token) {
+    if (res.token) {
       this.token = res.token;
     }
     safeWriteStorage('sn_user', JSON.stringify(res.user));
@@ -428,6 +435,22 @@ class ApiService {
     return this.request<{ message: string }>('/auth/change-password', {
       method: 'POST',
       body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    });
+  }
+
+  async getTrustedDevices(): Promise<{ devices: TrustedDevice[]; ttl_days: number }> {
+    return this.request<{ devices: TrustedDevice[]; ttl_days: number }>('/auth/trusted-devices');
+  }
+
+  async revokeTrustedDevice(id: number): Promise<{ message: string; removed_current: boolean }> {
+    return this.request<{ message: string; removed_current: boolean }>(`/auth/trusted-devices/${id}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async revokeOtherTrustedDevices(): Promise<{ message: string; revoked_count: number }> {
+    return this.request<{ message: string; revoked_count: number }>('/auth/trusted-devices/revoke-others', {
+      method: 'POST',
     });
   }
 
@@ -445,6 +468,9 @@ class ApiService {
       await fetch(`${API_BASE}/auth/logout`, {
         method: 'POST',
         credentials: 'same-origin',
+        headers: {
+          'X-Requested-With': 'XMLHttpRequest',
+        },
       });
     } catch {
       // ignore network error during logout

@@ -15,6 +15,16 @@ export interface User {
   created_at?: string;
 }
 
+export interface TrustedDevice {
+  id: number;
+  device_name: string;
+  ip_address?: string | null;
+  last_used_at: string;
+  expires_at: string;
+  created_at: string;
+  is_current: boolean;
+}
+
 export type ApplicationStatus =
   | 'Upcoming'
   | 'File Missing'

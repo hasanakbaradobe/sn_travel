@@ -9,6 +9,7 @@ import {
   Sparkles,
   LogOut,
   KeyRound,
+  ShieldCheck,
   AlertTriangle,
   Calendar,
   X,
@@ -21,6 +22,7 @@ interface HeaderProps {
   currentUser: User | null;
   onLogout: () => void;
   onOpenChangePassword?: () => void;
+  onOpenTrustedDevices?: () => void;
   users?: User[];
   onOpenNewClient: () => void;
   onOpenPassportScanner?: () => void;
@@ -39,6 +41,7 @@ export const Header: React.FC<HeaderProps> = ({
   currentUser,
   onLogout,
   onOpenChangePassword,
+  onOpenTrustedDevices,
   users,
   onOpenNewClient,
   onOpenPassportScanner,
@@ -351,6 +354,20 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     <KeyRound className="w-3.5 h-3.5 text-slate-400" />
                     <span>Change Password</span>
+                  </button>
+                )}
+
+                {onOpenTrustedDevices && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUserDropdownOpen(false);
+                      onOpenTrustedDevices();
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 flex items-center gap-2 transition cursor-pointer"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>Trusted Devices</span>
                   </button>
                 )}
 

@@ -11,6 +11,7 @@ interface LoginViewProps {
 export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, secretKey }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberDevice, setRememberDevice] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -23,7 +24,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, secretKey 
     setErrorMessage(null);
 
     try {
-      const res = await api.login(email.trim().toLowerCase(), password, secretKey);
+      const res = await api.login(email.trim().toLowerCase(), password, secretKey, rememberDevice);
       onLoginSuccess(res.user, res.bootstrap);
     } catch (err: any) {
       setErrorMessage(err.message || 'Invalid email or password. Please try again.');
@@ -126,6 +127,27 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, secretKey 
                 </button>
               </div>
             </div>
+
+            <label
+              htmlFor="remember-device-checkbox"
+              className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80 hover:border-sky-300 hover:bg-sky-50/40 transition cursor-pointer select-none"
+            >
+              <input
+                id="remember-device-checkbox"
+                type="checkbox"
+                checked={rememberDevice}
+                onChange={(e) => setRememberDevice(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-sky-700 focus:ring-sky-500 cursor-pointer shrink-0"
+              />
+              <span className="min-w-0 leading-tight">
+                <span className="block text-xs font-semibold text-slate-800">
+                  Trust this device for 7 days
+                </span>
+                <span className="block text-[11px] text-slate-500 mt-0.5">
+                  Ask for your password once a week on this browser. Uncheck on shared computers.
+                </span>
+              </span>
+            </label>
 
             <button
               type="submit"

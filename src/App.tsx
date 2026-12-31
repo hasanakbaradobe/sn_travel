@@ -27,6 +27,7 @@ const NewApplicationModal = React.lazy(() => import('./components/NewApplication
 const ApplicationStatusModal = React.lazy(() => import('./components/ApplicationStatusModal').then(m => ({ default: m.ApplicationStatusModal })));
 const NewTaskModal = React.lazy(() => import('./components/NewTaskModal').then(m => ({ default: m.NewTaskModal })));
 const ChangePasswordModal = React.lazy(() => import('./components/ChangePasswordModal').then(m => ({ default: m.ChangePasswordModal })));
+const TrustedDevicesModal = React.lazy(() => import('./components/TrustedDevicesModal').then(m => ({ default: m.TrustedDevicesModal })));
 const CommandPalette = React.lazy(() => import('./components/CommandPalette').then(m => ({ default: m.CommandPalette })));
 const CreateFollowUpModal = React.lazy(() => import('./components/CreateFollowUpModal').then(m => ({ default: m.CreateFollowUpModal })));
 const PassportScannerModal = React.lazy(() => import('./components/PassportScannerModal').then(m => ({ default: m.PassportScannerModal })));
@@ -142,6 +143,7 @@ export default function App() {
   const [newTaskClientInfo, setNewTaskClientInfo] = useState<{ id?: number; name?: string; dueDate?: string }>({});
   const [dbModalOpen, setDbModalOpen] = useState(false);
   const [changePasswordModalOpen, setChangePasswordModalOpen] = useState(false);
+  const [trustedDevicesModalOpen, setTrustedDevicesModalOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [createFollowUpModalOpen, setCreateFollowUpModalOpen] = useState(false);
 
@@ -1052,6 +1054,7 @@ export default function App() {
             currentUser={currentUser}
             onLogout={handleLogout}
             onOpenChangePassword={() => setChangePasswordModalOpen(true)}
+            onOpenTrustedDevices={() => setTrustedDevicesModalOpen(true)}
             users={users}
             onOpenNewClient={() => setCreateClientModalOpen(true)}
             onOpenPassportScanner={() => setPassportScannerModalOpen(true)}
@@ -1356,6 +1359,15 @@ export default function App() {
             onSuccess={() => {
               // Password updated
             }}
+          />
+        </React.Suspense>
+      )}
+
+      {trustedDevicesModalOpen && (
+        <React.Suspense fallback={null}>
+          <TrustedDevicesModal
+            isOpen={trustedDevicesModalOpen}
+            onClose={() => setTrustedDevicesModalOpen(false)}
           />
         </React.Suspense>
       )}

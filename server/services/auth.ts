@@ -76,7 +76,15 @@ export function timingSafeEqualStrings(a: string, b: string): boolean {
  * Seamlessly validates legacy plain-text or SHA-256 for smooth migration.
  */
 export function verifyPassword(password: string, storedHash: string): boolean {
-  if (!password || !storedHash) return false;
+  if (
+    typeof password !== 'string' ||
+    typeof storedHash !== 'string' ||
+    !password ||
+    !storedHash ||
+    password.length > 256
+  ) {
+    return false;
+  }
 
   if (storedHash.startsWith('scrypt:')) {
     try {
@@ -109,6 +117,9 @@ export function validatePasswordStrength(password: string): { valid: boolean; re
   }
   if (password.length < 8) {
     return { valid: false, reason: 'Password must be at least 8 characters long for security' };
+  }
+  if (password.length > 256) {
+    return { valid: false, reason: 'Password must be 256 characters or fewer' };
   }
   return { valid: true };
 }
@@ -170,6 +181,55 @@ export function verifyToken(token: string): AuthTokenPayload | null {
   } catch {
     return null;
   }
+}
+
+// --------------------------------------------------------------------------
+// 7-Day Trusted Device Token Helpers (Opaque Random Token + SHA-256 Hash)
+// --------------------------------------------------------------------------
+
+export const SESSION_TOKEN_TTL_SECONDS = 24 * 60 * 60; // 24 hours
+export const TRUSTED_DEVICE_TTL_DAYS = 7;
+export const TRUSTED_DEVICE_MAX_AGE_SECONDS = TRUSTED_DEVICE_TTL_DAYS * 24 * 60 * 60; // 604800 seconds
+export const TRUSTED_DEVICE_TTL_MS = TRUSTED_DEVICE_MAX_AGE_SECONDS * 1000;
+
+/**
+ * Generates a high-entropy opaque device recognition token.
+ * Only its SHA-256 hash is stored in the database.
+ */
+export function generateTrustedDeviceToken(): string {
+  return crypto.randomBytes(32).toString('base64url');
+}
+
+/**
+ * Computes the SHA-256 hex digest of a raw trusted-device token for DB storage/lookup.
+ */
+export function hashTrustedDeviceToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(String(rawToken || '')).digest('hex');
+}
+
+/**
+ * Produces a concise, readable device label from a User-Agent header (never trusting it for auth).
+ */
+export function describeUserAgentDevice(userAgent?: string | null): string {
+  const ua = String(userAgent || '').trim();
+  if (!ua) return 'Unknown device';
+
+  let browser = 'Browser';
+  if (/Edg\//i.test(ua)) browser = 'Edge';
+  else if (/OPR\/|Opera/i.test(ua)) browser = 'Opera';
+  else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+  else if (/Chrome\//i.test(ua) && !/Edg\//i.test(ua)) browser = 'Chrome';
+  else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = 'Safari';
+
+  let os = 'Device';
+  if (/iPhone/i.test(ua)) os = 'iPhone';
+  else if (/iPad/i.test(ua)) os = 'iPad';
+  else if (/Android/i.test(ua)) os = 'Android';
+  else if (/Windows/i.test(ua)) os = 'Windows';
+  else if (/Macintosh|Mac OS X/i.test(ua)) os = 'Mac';
+  else if (/Linux/i.test(ua)) os = 'Linux';
+
+  return `${browser} on ${os}`.slice(0, 160);
 }
 
 // --------------------------------------------------------------------------

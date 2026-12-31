@@ -30,6 +30,25 @@ CREATE TABLE `users` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- --------------------------------------------------------
+-- Table: trusted_devices (7-day device recognition tokens)
+-- --------------------------------------------------------
+DROP TABLE IF EXISTS `trusted_devices`;
+CREATE TABLE `trusted_devices` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `user_id` INT NOT NULL,
+  `device_token_hash` CHAR(64) NOT NULL UNIQUE,
+  `device_name` VARCHAR(160) NOT NULL,
+  `ip_address` VARCHAR(64) DEFAULT NULL,
+  `user_agent` VARCHAR(255) DEFAULT NULL,
+  `last_used_at` DATETIME NOT NULL,
+  `expires_at` DATETIME NOT NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX `idx_trusted_devices_user` (`user_id`),
+  INDEX `idx_trusted_devices_expires` (`expires_at`),
+  FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
 -- Table: countries
 -- --------------------------------------------------------
 DROP TABLE IF EXISTS `countries`;
